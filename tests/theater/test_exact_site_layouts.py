@@ -6,6 +6,7 @@ next to one of its red SAM markers.
 
 from __future__ import annotations
 
+import copy
 import shutil
 from datetime import datetime
 from pathlib import Path
@@ -77,7 +78,25 @@ def game(tmp_path_factory: pytest.TempPathFactory) -> Any:
         yield _generate(folder)
 
 
-def _generate(folder: Path) -> Any:
+@pytest.fixture(scope="module")
+def game_without_sams(tmp_path_factory: pytest.TempPathFactory) -> Any:
+    """Red's faction edited, as in the New Game faction editor, to field no SAM."""
+    folder = tmp_path_factory.mktemp("campaign_without_sams")
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(persistency, "_dcs_saved_game_folder", str(folder))
+        enemy = copy.deepcopy(FACTIONS["Russia 2010"])
+        for preset in list(enemy.preset_groups):
+            if {GroupTask.LORAD, GroupTask.MERAD} & set(preset.tasks):
+                enemy.remove_preset(preset.name)
+        for unit_type, *_ in SA11 + PATRIOT:
+            if unit_type is not Unarmed.Ural_375:
+                enemy.remove_vehicle(unit_type.id)
+        # The New Game faction editor drops this cache after every edit too.
+        enemy.__dict__.pop("accessible_units", None)
+        yield _generate(folder, enemy)
+
+
+def _generate(folder: Path, enemy: Any = None) -> Any:
     shutil.copy(CAMPAIGN, folder / CAMPAIGN.name)
     mission = dcs.Mission()
     mission.load_file(str(CAMPAIGN.with_suffix(".miz")))
@@ -116,7 +135,7 @@ def _generate(folder: Path) -> Any:
         settings.__dict__.update(Settings.deserialize_state_dict(campaign.settings))
     return GameGenerator(
         player=FACTIONS[campaign.recommended_player_faction],
-        enemy=FACTIONS[campaign.recommended_enemy_faction],
+        enemy=enemy or FACTIONS[campaign.recommended_enemy_faction],
         theater=theater,
         air_wing_config=campaign.load_air_wing_config(theater),
         settings=settings,
@@ -266,3 +285,14 @@ def test_single_unit_systems_classify_by_unit_class() -> None:
     assert classify([AirDefence.x_1L13_EWR]) is GroupTask.EARLY_WARNING_RADAR
     assert classify([AirDefence.Osa_9A33_ln]) is GroupTask.SHORAD
     assert classify([Unarmed.Ural_375]) is None
+
+
+@pytest.mark.parametrize("name", ["FIXED SA-11 test", "fixed-patriot test"])
+def test_a_faction_with_no_system_gets_a_stock_site_there(
+    game_without_sams: Any, name: str
+) -> None:
+    tgo = _tgo(game_without_sams, name)
+    drawn = {u.type_id for u in _drawn(tgo)} - {Unarmed.Ural_375.id}
+    assert tgo.units
+    assert not drawn & {u.type.id for u in tgo.units}
+    assert tgo.position.distance_to_point(_drawn(tgo)[0].position) < 1
