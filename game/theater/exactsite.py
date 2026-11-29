@@ -132,7 +132,10 @@ def faction_group_for(
     candidates = list(armed_forces.groups_for_task(task))
     if not candidates:
         return None
-    _, best = _best_match(candidates, _core_ids(types))
+    # Only shared launchers or tracking radars make a system the closest one; a
+    # shared search radar (the P-19 of SA-2, SA-3 and SA-6) would pick SA-6 every time.
+    core = {t.id for t in types if _is_core(unit_class_of(t), task)}
+    _, best = _best_match(candidates, core)
     return best if best is not None else random.choice(candidates)
 
 
