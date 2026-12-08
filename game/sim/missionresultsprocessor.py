@@ -3,12 +3,19 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
-from game.debriefing import Debriefing
+from game.debriefing import (
+    UNKNOWN_UNIT_TYPE,
+    Debriefing,
+    ReportedSiteReport,
+    ReportedUnitObservation,
+)
 from game.ground_forces.combat_stance import CombatStance
 from game.profiling import logged_duration
 from game.theater import ControlPoint
+from game.unitmap import UnitMap
 from .gameupdateevents import GameUpdateEvents
 from ..ato.airtaaskingorder import AirTaskingOrder
+from ..intel import SiteIntel, SiteObservation, UnitObservation
 
 if TYPE_CHECKING:
     from ..game import Game
@@ -52,6 +59,10 @@ class MissionResultsProcessor:
                 self.commit_front_line_battle_impact(debriefing, events)
             with logged_duration("commit_captures"):
                 self.commit_captures(debriefing, events)
+            with logged_duration("commit_recon_reporting"):
+                self.commit_recon_reporting(debriefing)
+            with logged_duration("commit_collateral"):
+                self.commit_collateral(debriefing)
             with logged_duration("record_carcasses"):
                 self.record_carcasses(debriefing)
 
@@ -204,6 +215,115 @@ class MissionResultsProcessor:
     def record_carcasses(self, debriefing: Debriefing) -> None:
         for destroyed_unit in debriefing.state_data.destroyed_statics:
             self.game.add_destroyed_units(destroyed_unit)
+
+    def commit_collateral(self, debriefing: Debriefing) -> None:
+        """Apply one player-coalition income forfeiture for qualifying KICAS damage."""
+        if any(record.qualifies for record in debriefing.collateral_results):
+            self.game.blue.mark_collateral_forfeiture(self.game.turn)
+            self.game.message(
+                "Overlord reprimand",
+                "Protected civilian buildings were destroyed by a KICAS flight. "
+                "Normal coalition income for this turn is forfeited.",
+            )
+
+    def commit_recon_reporting(self, debriefing: Debriefing) -> None:
+        """Commit Recon/KICAS reports and executed sorties into intel.
+
+        Player-submitted reports discover or refresh sites. Executed targeted
+        sorties refresh already-known sites only - they never discover, and
+        they never reveal adjacent sites. Units and sites are already resolved
+        against the authoritative unit map by Debriefing.
+        """
+        turn = self.game.turn
+        intel = self.game.intel
+        for report in debriefing.recon_site_reports():
+            observation = SiteObservation(
+                position=report.position,
+                units=self._recon_units(report.units, intel.known_site(report.site_id)),
+                confirmed_destroyed=self._confirmed_site_destruction(
+                    report, debriefing.unit_map
+                ),
+            )
+            intel.report_site(report.site_id, observation, turn)
+
+        for sortie in debriefing.targeted_sorties():
+            known = intel.known_site(sortie.site_id)
+            if known is None:
+                # Execution evidence refreshes existing intelligence only.
+                continue
+            units = self._recon_units(sortie.units, known)
+            if not units:
+                # No end-state telemetry in the payload: the refresh only
+                # moves the freshness stamp by restating the snapshot the
+                # player already holds.
+                units = tuple(
+                    UnitObservation(
+                        unit_id=prior.unit_id,
+                        unit_type=prior.unit_type,
+                        alive=prior.alive,
+                        health_fraction=prior.health_fraction,
+                    )
+                    for prior in known.units
+                )
+            position = (
+                sortie.position if sortie.position is not None else known.position
+            )
+            intel.refresh_known_site(
+                sortie.site_id,
+                SiteObservation(position=position, units=units),
+                turn,
+            )
+
+    @staticmethod
+    def _confirmed_site_destruction(
+        report: ReportedSiteReport, unit_map: UnitMap
+    ) -> bool:
+        """Require definite dead telemetry for every unit assigned to the site."""
+        site_id = report.site_id
+        assigned = {
+            mapping.theater_unit.id
+            for mapping in unit_map.theater_objects.values()
+            if mapping.theater_unit.ground_object.id == site_id
+        }
+        reported = {unit.unit_id: unit for unit in report.units}
+        return (
+            bool(assigned)
+            and assigned == set(reported)
+            and all(reported[unit_id].alive is False for unit_id in assigned)
+        )
+
+    @staticmethod
+    def _recon_units(
+        units: tuple[ReportedUnitObservation, ...], known: SiteIntel | None
+    ) -> tuple[UnitObservation, ...]:
+        """Convert resolved debrief units into intelligence observations.
+
+        Units with unknown alive state are omitted: the intelligence model can
+        only represent definite observations, and guessing alive or dead would
+        fabricate knowledge. Types the runtime could not identify keep the
+        previously reported type for that unit when one exists.
+        """
+        prior_types = (
+            {prior.unit_id: prior.unit_type for prior in known.units}
+            if known is not None
+            else {}
+        )
+        observations = []
+        for unit in units:
+            if unit.alive is None:
+                continue
+            unit_type = unit.unit_type
+            if unit_type == UNKNOWN_UNIT_TYPE:
+                unit_type = prior_types.get(unit.unit_id, unit_type)
+            observations.append(
+                UnitObservation(
+                    unit_id=unit.unit_id,
+                    unit_type=unit_type,
+                    alive=unit.alive,
+                    health_fraction=unit.health_fraction,
+                )
+            )
+        return tuple(observations)
 
     def commit_front_line_battle_impact(
         self, debriefing: Debriefing, events: GameUpdateEvents

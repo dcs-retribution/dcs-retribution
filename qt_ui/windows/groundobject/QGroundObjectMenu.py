@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
 )
 from dcs import Point
 
+from game import fog
 from game.config import REWARDS
 from game.data.building_data import FORTIFICATION_BUILDINGS
 from game.server import EventStream
@@ -65,9 +66,19 @@ class QGroundObjectMenu(QDialog):
         self.cp = cp
         self.game_model = gm
         self.game = gm.game
-        self.setWindowTitle(
-            f"Location - {self.ground_object.obj_name} ({self.cp.name})"
-        )
+        self.snapshot_intel = None
+        if fog.fog_enabled(self.game) and self.cp.captured.is_red:
+            self.snapshot_intel = self.game.intel.known_site(self.ground_object.id)
+        if self.snapshot_intel is not None:
+            self.setWindowTitle(
+                f"Reported enemy location (age {self.snapshot_intel.age_at(self.game.turn)} turns)"
+            )
+        elif fog.fog_enabled(self.game) and self.cp.captured.is_red:
+            self.setWindowTitle("Unknown enemy location")
+        else:
+            self.setWindowTitle(
+                f"Location - {self.ground_object.obj_name} ({self.cp.name})"
+            )
         self.setWindowIcon(EVENT_ICONS["capture"])
         self.intelBox = QGroupBox("Units :")
         self.buildingBox = QGroupBox("Buildings :")
@@ -85,15 +96,24 @@ class QGroundObjectMenu(QDialog):
 
         self.doLayout()
 
-        if isinstance(self.ground_object, BuildingGroundObject):
+        if self.snapshot_intel is not None:
+            self.mainLayout.addWidget(self.intelBox)
+        elif isinstance(self.ground_object, BuildingGroundObject) and not (
+            fog.fog_enabled(self.game) and self.cp.captured.is_red
+        ):
             self.mainLayout.addWidget(self.buildingBox)
             if self.cp.captured.is_blue:
                 self.mainLayout.addWidget(self.financesBox)
         else:
             self.mainLayout.addWidget(self.intelBox)
-            self.mainLayout.addWidget(self.orientationBox)
-            if self.ground_object.is_iads and self.cp.is_friendly(to_player=Player.RED):
-                self.mainLayout.addWidget(self.hiddenBox)
+            if self.snapshot_intel is None and not (
+                fog.fog_enabled(self.game) and self.cp.captured.is_red
+            ):
+                self.mainLayout.addWidget(self.orientationBox)
+                if self.ground_object.is_iads and self.cp.is_friendly(
+                    to_player=Player.RED
+                ):
+                    self.mainLayout.addWidget(self.hiddenBox)
 
         self.actionLayout = QHBoxLayout()
 
@@ -105,7 +125,7 @@ class QGroundObjectMenu(QDialog):
         self.buy_replace.clicked.connect(self.buy_group)
         self.buy_replace.setProperty("style", "btn-success")
 
-        if self.ground_object.purchasable:
+        if self.ground_object.purchasable and self.show_buy_sell_actions:
             # if not purchasable but is_iads => naval unit
             if self.total_value > 0:
                 self.actionLayout.addWidget(self.sell_all_button)
@@ -120,30 +140,58 @@ class QGroundObjectMenu(QDialog):
     def show_buy_sell_actions(self) -> bool:
         if self.cp.captured.is_neutral:
             return False
+        if (
+            fog.fog_enabled(self.game)
+            and self.cp.captured.is_red
+            and not self.game.settings.enable_enemy_buy_sell
+        ):
+            return False
         buysell_allowed = self.game.settings.enable_enemy_buy_sell
         buysell_allowed |= self.cp.captured.is_blue
         return buysell_allowed
 
     def doLayout(self):
-        self.update_total_value()
+        self.total_value = 0
         self.intelBox = QGroupBox("Units :")
         self.intelLayout = QGridLayout()
         i = 0
-        for g in self.ground_object.groups:
-            for unit in g.units:
-                self.intelLayout.addWidget(
-                    QLabel(f"<b>Unit {str(unit.display_name)}</b>"), i, 0
+        if self.snapshot_intel is not None:
+            self.intelBox.setTitle(
+                f"Reported units (turn {self.snapshot_intel.last_refreshed_turn}) :"
+            )
+            for unit in self.snapshot_intel.units:
+                health = (
+                    "unknown"
+                    if unit.health_fraction is None
+                    else f"{round(unit.health_fraction * 100)}%"
                 )
-
-                if not unit.alive and unit.repairable and self.cp.captured.is_blue:
-                    price = unit.unit_type.price if unit.unit_type else 0
-                    repair = QPushButton(f"Repair [{price}M]")
-                    repair.setProperty("style", "btn-success")
-                    repair.clicked.connect(
-                        lambda u=unit, p=price: self.repair_unit(u, p)
-                    )
-                    self.intelLayout.addWidget(repair, i, 1)
+                status = "alive" if unit.alive else "destroyed"
+                self.intelLayout.addWidget(
+                    QLabel(f"<b>{unit.unit_type}</b> — {status}; health {health}"),
+                    i,
+                    0,
+                )
                 i += 1
+        elif not (fog.fog_enabled(self.game) and self.cp.captured.is_red):
+            self.update_total_value()
+        if self.snapshot_intel is None and not (
+            fog.fog_enabled(self.game) and self.cp.captured.is_red
+        ):
+            for group in self.ground_object.groups:
+                for unit in group.units:
+                    self.intelLayout.addWidget(
+                        QLabel(f"<b>Unit {str(unit.display_name)}</b>"), i, 0
+                    )
+
+                    if not unit.alive and unit.repairable and self.cp.captured.is_blue:
+                        price = unit.unit_type.price if unit.unit_type else 0
+                        repair = QPushButton(f"Repair [{price}M]")
+                        repair.setProperty("style", "btn-success")
+                        repair.clicked.connect(
+                            lambda u=unit, p=price: self.repair_unit(u, p)
+                        )
+                        self.intelLayout.addWidget(repair, i, 1)
+                    i += 1
 
         stretch = QVBoxLayout()
         stretch.addStretch()
@@ -155,19 +203,22 @@ class QGroundObjectMenu(QDialog):
         j = 0
         total_income = 0
         received_income = 0
-        for static in self.ground_object.statics:
-            if static not in FORTIFICATION_BUILDINGS:
-                self.buildingsLayout.addWidget(
-                    QBuildingInfo(static, self.ground_object), j / 3, j % 3
-                )
-                j = j + 1
+        if self.snapshot_intel is None and not (
+            fog.fog_enabled(self.game) and self.cp.captured.is_red
+        ):
+            for static in self.ground_object.statics:
+                if static not in FORTIFICATION_BUILDINGS:
+                    self.buildingsLayout.addWidget(
+                        QBuildingInfo(static, self.ground_object), j // 3, j % 3
+                    )
+                    j += 1
 
-            if self.ground_object.category in REWARDS.keys():
-                total_income += REWARDS[self.ground_object.category]
-                if static.alive:
-                    received_income += REWARDS[self.ground_object.category]
-            else:
-                logging.warning(self.ground_object.category + " not in REWARDS")
+                if self.ground_object.category in REWARDS.keys():
+                    total_income += REWARDS[self.ground_object.category]
+                    if static.alive:
+                        received_income += REWARDS[self.ground_object.category]
+                else:
+                    logging.warning(self.ground_object.category + " not in REWARDS")
 
         self.financesBox = QGroupBox("Finances: ")
         self.financesBoxLayout = QGridLayout()
@@ -242,16 +293,23 @@ class QGroundObjectMenu(QDialog):
             self.actionLayout.setParent(None)
 
             self.doLayout()
-            if isinstance(self.ground_object, BuildingGroundObject):
+            if self.snapshot_intel is not None:
+                self.mainLayout.addWidget(self.intelBox)
+            elif isinstance(self.ground_object, BuildingGroundObject) and not (
+                fog.fog_enabled(self.game) and self.cp.captured.is_red
+            ):
                 self.mainLayout.addWidget(self.buildingBox)
+            elif fog.fog_enabled(self.game) and self.cp.captured.is_red:
+                self.mainLayout.addWidget(self.intelBox)
             else:
                 self.mainLayout.addWidget(self.intelBox)
                 self.mainLayout.addWidget(self.orientationBox)
 
             self.actionLayout = QHBoxLayout()
-            if self.total_value > 0:
+            if self.total_value > 0 and self.show_buy_sell_actions:
                 self.actionLayout.addWidget(self.sell_all_button)
-            self.actionLayout.addWidget(self.buy_replace)
+            if self.show_buy_sell_actions:
+                self.actionLayout.addWidget(self.buy_replace)
 
             if self.show_buy_sell_actions and self.ground_object.purchasable:
                 self.mainLayout.addLayout(self.actionLayout)
@@ -260,6 +318,13 @@ class QGroundObjectMenu(QDialog):
         self.update_total_value()
 
     def update_total_value(self):
+        if (
+            fog.fog_enabled(self.game)
+            and self.cp.captured.is_red
+            and not self.game.settings.enable_enemy_buy_sell
+        ):
+            self.total_value = 0
+            return
         if not self.ground_object.purchasable:
             return
         self.total_value = self.ground_object.value

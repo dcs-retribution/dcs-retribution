@@ -485,6 +485,28 @@ class WaypointBuilder:
             pretty_name="Race-track end",
         )
 
+    @staticmethod
+    def search_area_corner(position: Point, altitude: Distance) -> FlightWaypoint:
+        """Creates a corner waypoint of a rectangular search area.
+
+        Corner waypoints have no special in-game behavior; the aircraft simply
+        flies the box perimeter. No engagement tasks are assigned.
+
+        Args:
+            position: Position of the corner.
+            altitude: Altitude of the search pattern.
+        """
+        baro: AltitudeReference = "BARO"
+        return FlightWaypoint(
+            "SEARCH AREA",
+            FlightWaypointType.CUSTOM,
+            position,
+            altitude,
+            "RADIO" if altitude.feet <= AGL_TRANSITION_ALT else baro,
+            description="Search area corner",
+            pretty_name="Search area corner",
+        )
+
     def race_track(
         self, start: Point, end: Point, altitude: Distance
     ) -> Tuple[FlightWaypoint, FlightWaypoint]:

@@ -556,6 +556,18 @@ class Settings:
             "Destroying reserves forces the owner to repurchase."
         ),
     )
+    campaign_fog_of_war: bool = boolean_option(
+        "Campaign fog of war",
+        page=CAMPAIGN_MANAGEMENT_PAGE,
+        section=GENERAL_SECTION,
+        default=False,
+        detail=(
+            "Hide undiscovered enemy force locations and expire unrefreshed "
+            "intelligence after four inactive turns. Reconnaissance reports "
+            "are still recorded while disabled, so enabling the fog later "
+            "keeps prior reports and their age."
+        ),
+    )
     motorpool_spawn_cap: int = bounded_int_option(
         "Maximum motorpool vehicles per turn",
         page=CAMPAIGN_MANAGEMENT_PAGE,

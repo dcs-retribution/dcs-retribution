@@ -23,6 +23,7 @@ from .planningerror import PlanningError
 from .pretensecargo import PretenseCargoFlightPlan
 from .sead import SeadFlightPlan
 from .seadsweep import SeadSweepFlightPlan
+from .searcharea import SearchAreaFlightPlan
 from .shiprecoverytanker import RecoveryTankerFlightPlan
 from .strike import StrikeFlightPlan
 from .sweep import SweepFlightPlan
@@ -67,6 +68,8 @@ class FlightPlanBuilderTypes:
             FlightType.PRETENSE_CARGO: PretenseCargoFlightPlan.builder_type(),
             FlightType.ARMED_RECON: ArmedReconFlightPlan.builder_type(),
             FlightType.RECOVERY: RecoveryTankerFlightPlan.builder_type(),
+            FlightType.RECON: SearchAreaFlightPlan.builder_type(),
+            FlightType.KICAS: SearchAreaFlightPlan.builder_type(),
         }
         try:
             return builder_dict[flight.flight_type]

@@ -3,7 +3,9 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from pydantic import BaseModel
+from shapely.geometry import Polygon
 
+from game import fog
 from game.server.leaflet import LeafletPoint, LeafletPoly, ShapelyUtil
 from game.theater import ConflictTheater, Player
 from game.threatzones import ThreatZones
@@ -73,6 +75,23 @@ class ThreatZonesJs(BaseModel):
             radar_sams=ShapelyUtil.polys_to_leaflet(zones.radar_sam_threats, theater),
         )
 
+    @classmethod
+    def for_player_in_game(cls, player: Player, game: Game) -> ThreatZonesJs:
+        """The player-facing threat zones projected by the given coalition.
+
+        The true threat zone always drives routing and AI. With campaign fog
+        enabled, enemy rings are omitted because dated site intelligence does
+        not include the capability and range data needed to project them.
+        """
+        zones = game.threat_zone_for(player)
+        if player.is_blue or not fog.fog_enabled(game):
+            return cls.from_zones(zones, game.theater)
+        # SiteIntel does not record aircraft capability or air-defense range,
+        # so even a known enemy location cannot safely produce a dated ring.
+        # Keep true threat geometry for simulation/routing, not player views.
+        empty_zones = ThreatZones(game.theater, Polygon(), Polygon(), Polygon())
+        return cls.from_zones(empty_zones, game.theater)
+
 
 class ThreatZoneContainerJs(BaseModel):
     blue: ThreatZonesJs
@@ -84,10 +103,6 @@ class ThreatZoneContainerJs(BaseModel):
     @staticmethod
     def for_game(game: Game) -> ThreatZoneContainerJs:
         return ThreatZoneContainerJs(
-            blue=ThreatZonesJs.from_zones(
-                game.threat_zone_for(player=Player.BLUE), game.theater
-            ),
-            red=ThreatZonesJs.from_zones(
-                game.threat_zone_for(player=Player.RED), game.theater
-            ),
+            blue=ThreatZonesJs.for_player_in_game(Player.BLUE, game),
+            red=ThreatZonesJs.for_player_in_game(Player.RED, game),
         )

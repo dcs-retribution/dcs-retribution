@@ -1,5 +1,6 @@
 from PySide6.QtWidgets import QTabWidget
 
+from game import fog
 from game.theater import ControlPoint, Fob
 from qt_ui.models import GameModel
 from qt_ui.windows.basemenu.DepartingConvoysMenu import DepartingConvoysMenu
@@ -13,6 +14,8 @@ class QBaseMenuTabs(QTabWidget):
         super(QBaseMenuTabs, self).__init__()
 
         if cp.captured.is_red:
+            if fog.fog_enabled(game_model.game):
+                return
             self.intel = QIntelInfo(cp)
             self.addTab(self.intel, "Intel")
 

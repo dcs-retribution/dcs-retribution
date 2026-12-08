@@ -82,6 +82,12 @@ class FlightGroupConfigurator:
         self.use_client = use_client
 
     def configure(self) -> FlightData:
+        if self.flight.flight_type.requires_client and self.flight.client_count < 1:
+            raise RuntimeError(
+                f"{self.flight.flight_type.value} flights require at least one "
+                f"player slot, but {self.flight.squadron} has none assigned. "
+                "Assign a player to the flight or remove it from the ATO."
+            )
         flight_channel = self.setup_radios()
         AircraftBehavior(self.flight.flight_type, self.mission_data).apply_to(
             self.flight, self.group

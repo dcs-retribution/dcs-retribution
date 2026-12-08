@@ -61,6 +61,8 @@ class FlightType(Enum):
     PRETENSE_CARGO = "Cargo Transport"  # For Pretense campaign AI cargo planes
     ARMED_RECON = "Armed Recon"
     RECOVERY = "Recovery"
+    RECON = "Recon"
+    KICAS = "KICAS"
 
     def __str__(self) -> str:
         return self.value
@@ -97,11 +99,18 @@ class FlightType(Enum):
             FlightType.AIR_ASSAULT,
             FlightType.SEAD_SWEEP,
             FlightType.ARMED_RECON,
+            FlightType.RECON,
+            FlightType.KICAS,
         }
 
     @property
     def is_escort_type(self) -> bool:
         return self in {FlightType.ESCORT, FlightType.SEAD_ESCORT}
+
+    @property
+    def requires_client(self) -> bool:
+        """True for roles that are only planned for player-controlled flights."""
+        return self in {FlightType.RECON, FlightType.KICAS}
 
     @property
     def entity_type(self) -> AirEntity:
@@ -116,10 +125,12 @@ class FlightType(Enum):
             FlightType.ESCORT: AirEntity.ESCORT,
             FlightType.FERRY: AirEntity.UNSPECIFIED,
             FlightType.INTERCEPTION: AirEntity.FIGHTER,
+            FlightType.KICAS: AirEntity.ATTACK_STRIKE,
             FlightType.OCA_AIRCRAFT: AirEntity.ATTACK_STRIKE,
             FlightType.OCA_RUNWAY: AirEntity.ATTACK_STRIKE,
             FlightType.RECOVERY: AirEntity.TANKER,
             FlightType.REFUELING: AirEntity.TANKER,
+            FlightType.RECON: AirEntity.RECONNAISSANCE,
             FlightType.SEAD: AirEntity.SUPPRESSION_OF_ENEMY_AIR_DEFENCE,
             FlightType.SEAD_ESCORT: AirEntity.SUPPRESSION_OF_ENEMY_AIR_DEFENCE,
             FlightType.SEAD_SWEEP: AirEntity.SUPPRESSION_OF_ENEMY_AIR_DEFENCE,

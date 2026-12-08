@@ -34,17 +34,20 @@ from typing import Dict, Iterator, List, Optional, TYPE_CHECKING, Tuple
 from PIL import Image, ImageDraw, ImageFont
 from dcs.mission import Mission
 from dcs.planes import F_15ESE
+from dcs import Point
 from suntime import Sun, SunTimeException  # type: ignore
 from tabulate import tabulate
 
+from game import fog
 from game.ato.flighttype import FlightType
 from game.ato.flightwaypoint import FlightWaypoint
 from game.ato.flightwaypointtype import FlightWaypointType
 from game.data.alic import AlicCodes
 from game.dcs.aircrafttype import AircraftType
+from game.intel import SiteIntel, UnitIntel
 from game.radio.radios import RadioFrequency
 from game.runways import RunwayData
-from game.theater import TheaterGroundObject, TheaterUnit
+from game.theater import SearchArea, TheaterGroundObject, TheaterUnit
 from game.theater.bullseye import Bullseye
 from game.utils import Distance, UnitSystem, meters, mps, pounds
 from game.weather.weather import Weather
@@ -706,14 +709,33 @@ class SupportPage(KneeboardPage):
 class SeadTaskPage(KneeboardPage):
     """A kneeboard page containing SEAD/DEAD target information."""
 
-    def __init__(self, flight: FlightData, dark_kneeboard: bool) -> None:
+    def __init__(self, flight: FlightData, dark_kneeboard: bool, game: "Game") -> None:
         self.flight = flight
         self.dark_kneeboard = dark_kneeboard
+        self.game = game
 
     @property
     def target_units(self) -> Iterator[TheaterUnit]:
         if isinstance(self.flight.package.target, TheaterGroundObject):
             yield from self.flight.package.target.strike_targets
+
+    @property
+    def target_intel(self) -> Optional[SiteIntel]:
+        """The dated intelligence for the target, when fog applies to it.
+
+        With campaign fog enabled, a SEAD/DEAD target the player was briefed
+        on is known intelligence, and the page must describe the snapshot the
+        player holds rather than the target's current state: unobserved
+        reinforcement must not appear here.
+        """
+        target = self.flight.package.target
+        if not isinstance(target, TheaterGroundObject):
+            return None
+        if not target.control_point.captured.is_red:
+            return None
+        if not fog.fog_enabled(self.game):
+            return None
+        return self.game.intel.known_site(target.id)
 
     @staticmethod
     def alic_for(unit: TheaterUnit) -> str:
@@ -729,14 +751,54 @@ class SeadTaskPage(KneeboardPage):
         else:
             custom_name_title = ""
         task = "DEAD" if self.flight.flight_type == FlightType.DEAD else "SEAD"
-        writer.title(f"{self.flight.callsign} {task} Target Info{custom_name_title}")
-
-        writer.table(
-            [self.target_info_row(t) for t in self.target_units],
-            headers=["Description", "ALIC", "Location"],
-        )
+        site_intel = self.target_intel
+        if site_intel is None:
+            title = f"{self.flight.callsign} {task} Target Info{custom_name_title}"
+            writer.title(title)
+            writer.table(
+                [self.target_info_row(t) for t in self.target_units],
+                headers=["Description", "ALIC", "Location"],
+            )
+        else:
+            age = site_intel.age_at(self.game.turn)
+            writer.title(
+                f"{self.flight.callsign} {task} Target Info{custom_name_title} "
+                f"(Intel: {age} turns old)"
+            )
+            writer.table(
+                [self.intel_info_row(u) for u in site_intel.units],
+                headers=["Description", "ALIC", "Location", "Status"],
+            )
 
         writer.write(path)
+
+    def intel_info_row(self, unit: UnitIntel) -> List[str]:
+        """One snapshot row: type, no ALIC, dated site location, status.
+
+        The intelligence snapshot carries unit type and observed health, not
+        per-unit positions or ALIC assignments, so those cells stay unknown.
+        """
+        site_position = self.target_intel_position
+        position = Point(site_position[0], site_position[1], self.game.theater.terrain)
+        ll = position.latlng()
+        if not unit.alive:
+            status = "Destroyed"
+        elif unit.health_fraction is None:
+            status = "Unknown"
+        else:
+            status = f"{round(unit.health_fraction * 100)}%"
+        return [
+            unit.unit_type,
+            "-",
+            ll.format_dms(include_decimal_seconds=True),
+            status,
+        ]
+
+    @property
+    def target_intel_position(self) -> tuple[float, float]:
+        site_intel = self.target_intel
+        assert site_intel is not None
+        return site_intel.position
 
     def target_info_row(self, unit: TheaterUnit) -> List[str]:
         ll = unit.position.latlng()
@@ -747,6 +809,52 @@ class SeadTaskPage(KneeboardPage):
             self.alic_for(unit),
             ll.format_dms(include_decimal_seconds=True),
         ]
+
+
+class SearchAreaTaskPage(KneeboardPage):
+    """A kneeboard page describing the rectangular search area assignment.
+
+    The page describes the box geometry only: its center, corners and size.
+    It never hints at enemy positions inside the box, because the search
+    area is not derived from any target.
+    """
+
+    def __init__(self, flight: FlightData, dark_kneeboard: bool) -> None:
+        self.flight = flight
+        self.dark_kneeboard = dark_kneeboard
+
+    @staticmethod
+    def _format_position(position: Point) -> str:
+        return position.latlng().format_dms(include_decimal_seconds=True)
+
+    @staticmethod
+    def _boundary_rows(area: SearchArea) -> List[List[str]]:
+        """Rows locating the box: the exact center and the four corners."""
+        corner_labels = ["NE corner", "SE corner", "SW corner", "NW corner"]
+        rows = [["Center", SearchAreaTaskPage._format_position(area.position)]]
+        rows.extend(
+            [label, SearchAreaTaskPage._format_position(corner)]
+            for label, corner in zip(corner_labels, area.corners())
+        )
+        rows.append(
+            [
+                "Box size",
+                f"{area.width.nautical_miles:.0f} NM x "
+                f"{area.length.nautical_miles:.0f} NM",
+            ]
+        )
+        return rows
+
+    def write(self, path: Path) -> None:
+        writer = KneeboardPageWriter(dark_theme=self.dark_kneeboard)
+        area = self.flight.package.target
+        assert isinstance(area, SearchArea)
+        writer.title(f"{self.flight.callsign} Search Area")
+        writer.table(
+            self._boundary_rows(area),
+            headers=["Boundary", "Location"],
+        )
+        writer.write(path)
 
 
 class StrikeTaskPage(KneeboardPage):
@@ -885,9 +993,11 @@ class KneeboardGenerator(MissionInfoGenerator):
 
     def generate_task_page(self, flight: FlightData) -> Optional[KneeboardPage]:
         if flight.flight_type in (FlightType.DEAD, FlightType.SEAD):
-            return SeadTaskPage(flight, self.dark_kneeboard)
+            return SeadTaskPage(flight, self.dark_kneeboard, self.game)
         elif flight.flight_type is FlightType.STRIKE:
             return StrikeTaskPage(flight, self.dark_kneeboard)
+        elif flight.flight_type in (FlightType.RECON, FlightType.KICAS):
+            return SearchAreaTaskPage(flight, self.dark_kneeboard)
         return None
 
     def generate_flight_kneeboard(

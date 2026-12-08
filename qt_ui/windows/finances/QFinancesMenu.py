@@ -16,7 +16,7 @@ from game.theater import ControlPoint, Player
 
 
 class QHorizontalSeparationLine(QFrame):
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__()
         self.setMinimumWidth(1)
         self.setFixedHeight(20)
@@ -52,7 +52,22 @@ class FinancesLayout(QGridLayout):
             self.add_line()
             self.add_total(game, income, player)
 
-    def add_total(self, game, income, player):
+        if player.is_blue:
+            last_turn_income = getattr(game.blue, "last_turn_income", None)
+            if last_turn_income is not None:
+                turn, gross, forfeiture, net = last_turn_income
+                self.add_line()
+                self.add_row(
+                    middle=f"Last completed turn ({turn + 1}) gross income",
+                    right=f"{gross:.1f}M",
+                )
+                self.add_row(
+                    middle="Civilian-collateral income forfeiture",
+                    right=f"-{forfeiture:.1f}M",
+                )
+                self.add_row(middle="Net income received", right=f"{net:.1f}M")
+
+    def add_total(self, game: Game, income: Income, player: Player) -> None:
         self.add_row(
             middle=f"Income multiplier: {income.multiplier:.1f}",
             right=f"<b>{income.total:.1f}M</b>",

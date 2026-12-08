@@ -288,6 +288,12 @@ class Loadout:
         loadout_names[FlightType.BAI].extend(loadout_names[FlightType.CAS])
         loadout_names[FlightType.ARMED_RECON].extend(loadout_names[FlightType.CAS])
         loadout_names[FlightType.OCA_AIRCRAFT].extend(loadout_names[FlightType.BAI])
+        # KICAS reuses armed recon payloads, falling back to BAI (which itself
+        # falls back to CAS).
+        loadout_names[FlightType.KICAS].extend(loadout_names[FlightType.ARMED_RECON])
+        loadout_names[FlightType.KICAS].extend(loadout_names[FlightType.BAI])
+        # Recon falls back to CAS payloads for light support.
+        loadout_names[FlightType.RECON].extend(loadout_names[FlightType.CAS])
         # DEAD also falls back to BAI.
         loadout_names[FlightType.DEAD].extend(loadout_names[FlightType.BAI])
         # OCA/Runway falls back to Strike

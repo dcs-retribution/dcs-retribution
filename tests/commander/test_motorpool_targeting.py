@@ -51,7 +51,11 @@ def _game(
 ) -> object:
     return SimpleNamespace(
         theater=SimpleNamespace(controlpoints=controlpoints),
-        settings=SimpleNamespace(motorpool_enabled=enabled, motorpool_spawn_cap=cap),
+        settings=SimpleNamespace(
+            motorpool_enabled=enabled,
+            motorpool_spawn_cap=cap,
+            campaign_fog_of_war=False,
+        ),
     )
 
 

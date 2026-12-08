@@ -34,6 +34,7 @@ from .coalition import Coalition
 from .db.gamedb import GameDb
 from .dcs.countries import country_with_name
 from .infos.information import Information
+from .intel import IntelStore
 from .lasercodes.lasercoderegistry import LaserCodeRegistry
 from .profiling import logged_duration
 from .settings import Settings
@@ -121,6 +122,7 @@ class Game:
         self.date = date(start_date.year, start_date.month, start_date.day)
         self.game_stats = GameStats()
         self.notes = ""
+        self.intel = IntelStore()
         self.ground_planners: dict[UUID, GroundPlanner] = {}
         self.informations: list[Information] = []
         self.message("Game Start", "-" * 40)
@@ -183,6 +185,10 @@ class Game:
             self.laser_code_registry = LaserCodeRegistry()
             for front_line in self.theater.conflicts():
                 front_line.laser_code = self.laser_code_registry.alloc_laser_code()
+        # Campaigns saved before reported-location intelligence existed start
+        # with an empty store: no invented historical reports.
+        if not hasattr(self, "intel"):
+            self.intel = IntelStore()
         # Regenerate any state that was not persisted.
         self.on_load()
 
@@ -328,6 +334,11 @@ class Game:
             skipped: True if the turn was skipped.
         """
         self.message("End of turn #" + str(self.turn), "-" * 40)
+        # Expire unrefreshed intelligence against the turn now completing:
+        # results committed this turn already stamped their refreshes, and the
+        # counter below moves on before we return, so this must run first to
+        # keep the four-inactive-turn boundary exact.
+        self.intel.expire_stale(self.turn)
         self.turn += 1
 
         # The coalition-specific turn finalization *must* happen before unit deliveries,

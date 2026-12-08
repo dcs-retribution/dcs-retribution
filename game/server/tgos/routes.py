@@ -21,7 +21,13 @@ def list_tgos(game: Game = Depends(GameContext.require)) -> list[TgoJs]:
 
 @router.get("/{tgo_id}", operation_id="get_tgo_by_id", response_model=TgoJs)
 def get_tgo(tgo_id: UUID, game: Game = Depends(GameContext.require)) -> TgoJs:
-    return TgoJs.for_tgo(game.db.tgos.get(tgo_id))
+    tgo_js = TgoJs.for_tgo_in_game(game.db.tgos.get(tgo_id), game)
+    if tgo_js is None:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND,
+            detail=f"Game has no TGO with ID {tgo_id}",
+        )
+    return tgo_js
 
 
 @router.get(
