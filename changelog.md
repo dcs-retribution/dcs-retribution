@@ -28,6 +28,7 @@
 * **[UX]** Add the ability to filter campaigns by version, map, and performance
 * **[Engine]** Bump campaign version to 10.9 for motorpool support
 * **[Modding]** Update UH-60L mod to v2.1.5 including MH-60L DAP
+* **[Modding]** Update CurrentHill Ukraine Military Assets pack to v2.0.0: the BTR-4, Su-24MU and MiG-29MU2 use the mod's new unit IDs, and the T-64BV and T-84 Oplot-M now use the native DCS versions (old saves migrate automatically). The AASM-250 is dropped because the mod does not load it.
 * **[Campaign]** New campaign: Syria - Anatolian Reach, by RetLab, with the blue faction trimmed from Starfire's USA-Israel 2000
 * **[Campaign]** New campaign: Germany - Fulda Gap 1985 (Cold War Germany map), by RetLab, built on Starfire's Crossing the Rubicon, SAM sites from Carsten's Cold War Germany Framework
 * **[Campaign]** New campaign: Afghanistan - Red Bear 1985, by RetLab, with scenery targets from Starfire's Graveyard of Empires and Clash of the Titans
