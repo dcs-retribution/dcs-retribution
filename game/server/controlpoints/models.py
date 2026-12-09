@@ -52,18 +52,23 @@ class ControlPointJs(BaseModel):
         """The player-facing serialization of a control point, or None.
 
         Fixed bases are public geography and serialize live. With campaign
-        fog enabled, undiscovered enemy naval groups serialize as absent, and
-        known ones render from their dated snapshot position with no live
-        destination.
+        fog enabled, undiscovered enemy FOBs and naval groups serialize as
+        absent; known sites render from their dated snapshot position with no
+        live destination.
         """
         if game is None or not fog.fog_enabled(game):
             return ControlPointJs.for_control_point(control_point)
         if not fog.player_visible_control_point(game, control_point):
             return None
-        if control_point.captured.is_red and control_point.moveable:
-            # Mobile red control points are naval groups: hidden until
-            # reported, then rendered from the dated snapshot.
-            site_id = fog.control_point_site_id(control_point)
+        is_fob = getattr(control_point, "is_fob", False) is True
+        if control_point.captured.is_red and (control_point.moveable or is_fob):
+            # Enemy naval groups and FOB markers use dated site intelligence;
+            # never serialize their current location or attached force details.
+            site_id = (
+                fog.fob_site_id(control_point)
+                if is_fob
+                else fog.control_point_site_id(control_point)
+            )
             site_intel = game.intel.known_site(site_id) if site_id is not None else None
             if site_intel is not None:
                 return ControlPointJs.from_site_intel(control_point, site_intel, game)

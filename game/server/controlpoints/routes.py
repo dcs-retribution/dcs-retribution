@@ -59,6 +59,13 @@ def destination_in_range(
             detail=f"Game has no control point with ID {cp_id}",
         )
 
+    if not cp.moveable:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, detail=f"{cp} is not mobile")
+    if not cp.captured.is_blue:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, detail=f"{cp} is not owned by the player"
+        )
+
     point = Point.from_latlng(LatLng(lat, lng), game.theater.terrain)
     return cp.destination_in_range(point)
 

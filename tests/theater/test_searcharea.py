@@ -128,8 +128,11 @@ def _frontline(
     friendly = MagicMock()
     frontline.control_point_friendly_to.return_value = friendly
     theater = MagicMock()
-    terrain_bounds: Any = MagicMock()
-    terrain_bounds.point_in_rect.return_value = center_in_bounds
+    terrain_bounds = (
+        SimpleNamespace(bottom=-1000000, top=1000000, left=-1000000, right=1000000)
+        if center_in_bounds
+        else SimpleNamespace(bottom=-100, top=100, left=-100, right=100)
+    )
     theater.terrain = SimpleNamespace(bounds=terrain_bounds)
     frontline.blue_cp = MagicMock()
     frontline.red_cp = MagicMock()
@@ -249,8 +252,11 @@ def test_from_frontline_rejects_role_size_mismatch() -> None:
 def _manual_theater(center_in_bounds: bool) -> ConflictTheater:
     theater = MagicMock()
     theater.terrain = TERRAIN
-    bounds: Any = MagicMock()
-    bounds.point_in_rect.return_value = center_in_bounds
+    bounds = (
+        SimpleNamespace(bottom=-1000000, top=1000000, left=-1000000, right=1000000)
+        if center_in_bounds
+        else SimpleNamespace(bottom=-100, top=100, left=-100, right=100)
+    )
     transformer = SimpleNamespace(transform=lambda lat, lng: (lat * 1000, lng * 1000))
     theater.terrain = SimpleNamespace(
         bounds=bounds, _ll_to_point_transformer=transformer

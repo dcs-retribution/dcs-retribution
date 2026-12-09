@@ -5,6 +5,7 @@ from typing import Any, TYPE_CHECKING
 from dcs import Point
 from pydantic import BaseModel
 
+from game import fog
 from game.server.leaflet import LeafletPoint
 
 if TYPE_CHECKING:
@@ -48,6 +49,12 @@ class TransportFinder:
 
     def describe_active_transports(self, sea_route: bool) -> list[str]:
         transports = self.find_transports(sea_route)
+        if fog.fog_enabled(self.game):
+            transports = [
+                transport
+                for transport in transports
+                if transport.origin.captured.is_blue
+            ]
         if not transports:
             return []
 
@@ -105,12 +112,22 @@ class SupplyRouteJs(BaseModel):
 
     @staticmethod
     def all_in_game(game: Game) -> list[SupplyRouteJs]:
+        def visible_endpoint(control_point: ControlPoint) -> bool:
+            if not fog.fog_enabled(game) or control_point.captured.is_blue:
+                return True
+            return not (
+                getattr(control_point, "is_fob", False) is True
+                or control_point.moveable
+            )
+
         seen = set()
         routes = []
         for control_point in game.theater.controlpoints:
             seen.add(control_point)
             for destination, route in control_point.convoy_routes.items():
-                if destination in seen:
+                if destination in seen or not (
+                    visible_endpoint(control_point) and visible_endpoint(destination)
+                ):
                     continue
                 routes.append(
                     SupplyRouteJs.for_link(
@@ -118,7 +135,9 @@ class SupplyRouteJs(BaseModel):
                     )
                 )
             for destination, route in control_point.shipping_lanes.items():
-                if destination in seen:
+                if destination in seen or not (
+                    visible_endpoint(control_point) and visible_endpoint(destination)
+                ):
                     continue
                 if not destination.is_friendly_to(control_point):
                     continue

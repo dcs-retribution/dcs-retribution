@@ -41,7 +41,10 @@ def center_representable_on_terrain(theater: ConflictTheater, center: Point) -> 
     are valid. Only a center outside the terrain's projection bounds cannot
     exist on the map.
     """
-    return theater.terrain.bounds.point_in_rect(center)
+    bounds = theater.terrain.bounds
+    return min(bounds.bottom, bounds.top) <= center.x <= max(
+        bounds.bottom, bounds.top
+    ) and min(bounds.left, bounds.right) <= center.y <= max(bounds.left, bounds.right)
 
 
 def manual_search_area(

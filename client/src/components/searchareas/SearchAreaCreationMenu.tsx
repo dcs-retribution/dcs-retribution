@@ -1,8 +1,9 @@
 import { LatLng } from "leaflet";
 import { useState, type CSSProperties } from "react";
-import { useMapEvents } from "react-leaflet";
+import { useMap, useMapEvents } from "react-leaflet";
 
 import { useOpenNewSearchAreaPackageDialogMutation } from "../../api/_liberationApi";
+import "./SearchAreaCreationMenu.css";
 
 type RtkQueryError = {
   status?: number;
@@ -14,23 +15,15 @@ type MenuAnchor = {
   containerPoint: { x: number; y: number };
 };
 
-const menuStyle: CSSProperties = {
-  position: "absolute",
-  zIndex: 1200,
-  display: "flex",
-  flexDirection: "column",
-  gap: "4px",
-  padding: "8px",
-  background: "white",
-  border: "1px solid #444",
-  borderRadius: "4px",
-  boxShadow: "2px 2px 6px rgba(0, 0, 0, 0.4)",
-};
+const MENU_WIDTH = 300;
+const MENU_HEIGHT = 132;
+const EDGE_GAP = 8;
 
 // Map background right-click menu for placing search areas. Both roles are
 // offered regardless of the fog setting; the box size is chosen by the
 // server from the selected role.
 export default function SearchAreaCreationMenu() {
+  const map = useMap();
   const [anchor, setAnchor] = useState<MenuAnchor | null>(null);
   const [createPackage] = useOpenNewSearchAreaPackageDialogMutation();
 
@@ -63,22 +56,32 @@ export default function SearchAreaCreationMenu() {
     }
   };
 
+  const size = map.getSize();
+  const left = Math.max(
+    EDGE_GAP,
+    Math.min(anchor.containerPoint.x, size.x - MENU_WIDTH - EDGE_GAP)
+  );
+  const top = Math.max(
+    EDGE_GAP,
+    Math.min(anchor.containerPoint.y, size.y - MENU_HEIGHT - EDGE_GAP)
+  );
+  const positionStyle: CSSProperties = { left, top };
+
   return (
     <div
       className="search-area-creation-menu"
-      style={{
-        ...menuStyle,
-        left: anchor.containerPoint.x,
-        top: anchor.containerPoint.y,
-      }}
+      data-testid="search-area-creation-menu"
+      style={positionStyle}
+      role="menu"
+      aria-label="Create search area"
     >
-      <button onClick={() => void createSearchArea("Recon")}>
+      <button role="menuitem" onClick={() => void createSearchArea("Recon")}>
         New Recon search area (100 &times; 100 NM)
       </button>
-      <button onClick={() => void createSearchArea("KICAS")}>
+      <button role="menuitem" onClick={() => void createSearchArea("KICAS")}>
         New KICAS search area (50 &times; 50 NM)
       </button>
-      <button onClick={() => setAnchor(null)}>Cancel</button>
+      <button role="menuitem" onClick={() => setAnchor(null)}>Cancel</button>
     </div>
   );
 }

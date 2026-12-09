@@ -1,5 +1,4 @@
 import { AppDispatch } from "../app/store";
-import { gameUnloaded } from "./actions";
 import Combat from "./combat";
 import { endCombats, newCombats, updateCombats } from "./combatSlice";
 import { updateControlPoint } from "./controlPointsSlice";
@@ -15,7 +14,7 @@ import {
   deleteFrontLine,
   updateFrontLine,
 } from "./frontLinesSlice";
-import reloadGameState from "./gamestate";
+import reloadGameState, { unloadGameState } from "./gamestate";
 import {
   ControlPoint,
   Flight,
@@ -58,6 +57,7 @@ interface GameUpdateEvents {
   reset_on_map_center: LatLng | null;
   game_unloaded: boolean;
   new_turn: boolean;
+  refresh_game_state: boolean;
 }
 
 export const handleStreamedEvents = (
@@ -147,10 +147,8 @@ export const handleStreamedEvents = (
   }
 
   if (events.game_unloaded) {
-    dispatch(gameUnloaded());
-  }
-
-  if (events.new_turn) {
-    reloadGameState(dispatch, true);
+    unloadGameState(dispatch);
+  } else if (events.new_turn || events.refresh_game_state) {
+    reloadGameState(dispatch, true, events.refresh_game_state);
   }
 };

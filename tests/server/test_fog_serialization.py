@@ -25,6 +25,7 @@ from game.server.navmesh.models import NavMeshJs, NavMeshPolyJs, NavMeshesJs
 from game.server.navmesh.routes import get as get_navmesh
 from game.navmesh import NavMesh
 from game.server.tgos.models import TgoJs
+from game.server.mapzones.models import UnculledZoneJs
 from game.server.tgos.routes import get_tgo
 from game.sim import GameUpdateEvents
 from game.sidc import Status
@@ -356,6 +357,30 @@ def test_eventstream_tgo_updates_live_without_fog(
     assert js.updated_tgos[0].intel_age_turns is None
 
 
+def test_eventstream_refresh_flag_is_explicit_for_empty_and_normal_events(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _patch_latlng(monkeypatch)
+    game = _fog_game(enabled=True)
+    serialized_zones: list[Any] = []
+    monkeypatch.setattr(UnculledZoneJs, "from_game", lambda _game: serialized_zones)
+
+    normal = GameUpdateEvents()
+    normal.update_flight_position(
+        cast(Any, SimpleNamespace(id=uuid4())), Point(1, 2, cast(Any, None))
+    )
+    normal_js = GameUpdateEventsJs.from_events(normal, game)
+    assert normal_js.refresh_game_state is False
+    assert len(normal_js.updated_flight_positions) == 1
+    assert normal_js.updated_unculled_zones == []
+
+    refresh = GameUpdateEvents()
+    refresh.refresh_game_state = True
+    refresh_js = GameUpdateEventsJs.from_events(refresh, game)
+    assert refresh_js.refresh_game_state is True
+    assert refresh_js.updated_unculled_zones == []
+
+
 def test_navmesh_event_updates_use_fog_projection() -> None:
     true_poly = SimpleNamespace(poly="hidden", threatened=True)
     game = _fog_game(enabled=True)
@@ -635,6 +660,41 @@ def test_atip_naval_control_point_uses_report_site_snapshot(
     assert [(p.lat, p.lng) for p in js.target_positions] == [(100.0, 200.0)]
 
 
+def test_atip_fob_control_point_uses_dated_structure_intel_not_live_position(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _patch_latlng(monkeypatch)
+    from datetime import timedelta
+    from unittest.mock import MagicMock
+
+    from game.server.combat.models import FrozenCombatJs
+    from game.sim.combat.atip import AtIp
+    from game.theater.controlpoint import ControlPoint
+
+    game = _fog_game(enabled=True, turn=6)
+    site_id = uuid4()
+    fob = MagicMock(spec=ControlPoint)
+    fob.id = uuid4()
+    fob.is_fob = True
+    fob.ground_objects = [SimpleNamespace(id=site_id, is_fob_structure=True)]
+    fob.captured = Player.RED
+    fob.moveable = False
+    fob.position = Point(900.0, 800.0, None)  # type: ignore[arg-type]
+    fob.target_position = None
+    game.intel.report_site(site_id, SiteObservation(position=(100.0, 200.0)), turn=3)
+    flight = SimpleNamespace(
+        package=SimpleNamespace(target=fob),
+        position=lambda: Point(0.0, 0.0, None),  # type: ignore[arg-type]
+    )
+    combat = AtIp(timedelta(seconds=30), flight)  # type: ignore[arg-type]
+
+    js = FrozenCombatJs.for_combat_in_game(combat, None, game)  # type: ignore[arg-type]
+
+    assert fob.id != site_id
+    assert js.target_positions is not None
+    assert [(p.lat, p.lng) for p in js.target_positions] == [(100.0, 200.0)]
+
+
 def test_combat_target_positions_live_without_fog(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -662,3 +722,70 @@ def test_fog_on_requires_intel_for_red_but_not_blue() -> None:
     assert fog.site_known(game, uuid4()) is False
     blue_cp = _control_point(Player.BLUE)
     assert fog.player_visible_control_point(game, blue_cp) is True
+
+
+def test_unknown_enemy_fob_is_hidden_and_range_route_is_404(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _patch_latlng(monkeypatch)
+    game = _fog_game(enabled=True)
+    structure = SimpleNamespace(id=uuid4(), is_fob_structure=True)
+    fob = SimpleNamespace(
+        id=uuid4(),
+        name="enemy fob",
+        captured=Player.RED,
+        is_fob=True,
+        moveable=False,
+        ground_objects=[structure],
+    )
+    game.theater.find_control_point_by_id = lambda _id: fob
+
+    assert ControlPointJs.for_control_point_in_game(cast(Any, fob), game) is None
+    from game.server.controlpoints.routes import destination_in_range
+
+    with pytest.raises(HTTPException) as exc:
+        destination_in_range(fob.id, 1.0, 2.0, game)
+    assert exc.value.status_code == 403
+
+
+def test_known_enemy_fob_uses_dated_structure_intel_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _patch_latlng(monkeypatch)
+    game = _fog_game(enabled=True, turn=5)
+    structure = SimpleNamespace(id=uuid4(), is_fob_structure=True)
+    fob = SimpleNamespace(
+        id=uuid4(),
+        name="enemy fob",
+        captured=Player.RED,
+        is_fob=True,
+        moveable=False,
+        position=Point(12345.0, 42000.0, cast(Any, None)),
+        ground_objects=[structure],
+    )
+    fob.sidc = lambda: _control_point(Player.RED).sidc()
+    game.intel.report_site(
+        structure.id,
+        SiteObservation(position=(5000.0, 9000.0), units=(UnitObservation(1, "FOB"),)),
+        turn=3,
+    )
+
+    js = ControlPointJs.for_control_point_in_game(cast(Any, fob), game)
+
+    assert js is not None
+    assert (js.position.lat, js.position.lng) == (5000.0, 9000.0)
+    assert js.destination is None
+    assert js.mobile is False
+
+
+def test_friendly_fob_and_fixed_red_base_remain_visible() -> None:
+    game = _fog_game(enabled=True)
+    friendly_fob = SimpleNamespace(
+        captured=Player.BLUE, is_fob=True, moveable=False, ground_objects=[]
+    )
+    fixed_red_base = SimpleNamespace(
+        captured=Player.RED, is_fob=False, moveable=False, ground_objects=[]
+    )
+
+    assert fog.player_visible_control_point(game, cast(Any, friendly_fob)) is True
+    assert fog.player_visible_control_point(game, cast(Any, fixed_red_base)) is True

@@ -3,15 +3,40 @@ import { gameLoaded, gameUnloaded } from "./actions";
 import backend from "./backend";
 import { Game } from "./liberationApi";
 
+let latestGameStateRequest = 0;
+
+export function unloadGameState(dispatch: AppDispatch) {
+  latestGameStateRequest += 1;
+  dispatch(gameUnloaded());
+}
+
 export default function reloadGameState(
   dispatch: AppDispatch,
-  ignoreRecenter: boolean = false
+  ignoreRecenter: boolean = false,
+  invalidateOnFailure: boolean = false
 ) {
+  const request = ++latestGameStateRequest;
   backend
     .get("/game")
-    .catch((error) => console.log(`Error fetching game state: ${error}`))
+    .catch((error) => {
+      if (request === latestGameStateRequest) {
+        console.log(`Error fetching game state: ${error}`);
+      }
+      return undefined;
+    })
     .then((response) => {
-      if (response == null || response.data == null) {
+      // A newer settings or turn refresh supersedes older responses, regardless
+      // of the order in which the requests finish.
+      if (request !== latestGameStateRequest) {
+        return;
+      }
+      if (response === undefined) {
+        if (invalidateOnFailure) {
+          dispatch(gameUnloaded());
+        }
+        return;
+      }
+      if (response.data == null) {
         dispatch(gameUnloaded());
         return;
       }

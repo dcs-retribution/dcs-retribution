@@ -141,10 +141,27 @@ class QPredefinedWaypointSelectionComboBox(QFilteredComboBox):
                 if (self.include_enemy and cp.captured.is_red) or (
                     self.include_friendly and cp.captured.is_blue
                 ):
+                    position = cp.position
+                    if fog.fog_enabled(self.game) and cp.captured.is_red:
+                        if getattr(cp, "is_fob", False) is True:
+                            site_id = fog.fob_site_id(cp)
+                        elif cp.moveable:
+                            site_id = fog.control_point_site_id(cp)
+                        else:
+                            site_id = None
+                        if site_id is not None:
+                            site_intel = self.game.intel.known_site(site_id)
+                            if site_intel is None:
+                                continue
+                            position = Point(
+                                site_intel.position[0],
+                                site_intel.position[1],
+                                self.game.theater.terrain,
+                            )
                     wpt = FlightWaypoint(
                         cp.name,
                         FlightWaypointType.CUSTOM,
-                        cp.position,
+                        position,
                         Distance.from_meters(0),
                     )
                     wpt.alt_type = "RADIO"
