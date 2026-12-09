@@ -44,6 +44,17 @@ class Loadout:
         # Ensure pylon_settings exists for backwards compatibility
         if "pylon_settings" not in state:
             state["pylon_settings"] = {}
+        # Drop weapons that no longer exist (e.g. removed by a mod update), since
+        # they can't be equipped.
+        pylons = state.get("pylons", {})
+        for number, weapon in list(pylons.items()):
+            if weapon is not None and not weapon.is_known:
+                logging.warning(
+                    f"Removing unknown weapon {weapon.clsid} from pylon {number} of "
+                    f"loadout {state.get('name')}"
+                )
+                del pylons[number]
+                state["pylon_settings"].pop(number, None)
         self.__dict__.update(state)
 
     def derive_custom(self, name: str) -> Loadout:
