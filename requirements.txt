@@ -3,7 +3,7 @@ anyio==3.7.1
 asgiref==3.8.1
 atomicwrites==1.4.1
 attrs==25.3.0
-black==26.3.1
+black==26.5.1
 certifi==2025.1.31
 cfgv==3.4.0
 click==8.1.8
@@ -33,7 +33,7 @@ pluggy==1.5.0
 pre-commit==4.2.0
 pydantic==2.11.0b2
 pydantic-settings==2.8.1
-pydcs @ git+https://github.com/dcs-retribution/pydcs@3a79b8edf923042a5b933feb64543da9e6bdfd37
+pydcs @ git+https://github.com/dcs-retribution/pydcs@f8b57248cdbd5bf62ff3d5f70c8fafdbd4e56677
 pyinstaller==6.19.0
 pyinstaller-hooks-contrib==2026.0
 pyparsing==3.2.1
