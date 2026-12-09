@@ -209,11 +209,11 @@ The unit is now available without the mod, which is the point.
   `pytest` doesn't load every faction, so this is the only check that catches a dangling
   variant name.
 
-## Known data issues
+## Variant names must be unique
 
-- `resources/units/ground_units/CH_ZTQ_15.yaml` uses the variant `"[CH] ZTZ-99A2 MBT"`, a
-  duplicate of `ZTZ_99A2.yaml`. It should probably be `"[CH] ZTQ-15 LT"`. Fix it when you
-  touch the Chinese pack. A changed variant needs a `_migrator()` entry or matching faction edits.
+Every variant name must be unique across all unit yaml. `tests/test_unit_variant_names_unique.py`
+enforces this (added in #980 after `CH_ZTQ_15.yaml` reused the ZTZ-99A2's name). When you
+copy a sibling yaml as a draft, rename its variant, or this test fails.
 
 ## Testing the skill without DCS (replay)
 
