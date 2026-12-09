@@ -11,9 +11,9 @@ stdlib-only Python.
 | Workflow | When | File |
 |---|---|---|
 | Update pydcs to a new DCS version | New DCS patch; "update/bump pydcs" | [.claude/skills/update-pydcs/SKILL.md](.claude/skills/update-pydcs/SKILL.md) |
+| Add or update a mod | New mod, new mod version, mod units moved to base game | [.claude/skills/mod-support/SKILL.md](.claude/skills/mod-support/SKILL.md) |
 
-Planned: modded unit support (see the wiki page *Modded-Unit-Support*), terrain/beacon updates
-(*New-terrain-module-checklist*).
+Planned: terrain/beacon updates (wiki *New-terrain-module-checklist*).
 
 ## Repo basics
 
