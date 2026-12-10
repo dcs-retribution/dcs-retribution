@@ -16,6 +16,7 @@ from dcs.unit import Static
 from dcs.unitgroup import Group
 
 from game.atcdata import AtcData
+from game.ato.flighttype import FlightType
 from game.dcs.beacons import Beacons
 from game.dcs.helpers import unit_type_from_name
 from game.missiongenerator.aircraft.aircraftgenerator import (
@@ -127,7 +128,9 @@ class MissionGenerator:
         TriggerGenerator(self.mission, self.game).generate()
         ForcedOptionsGenerator(self.mission, self.game).generate()
         VisualsGenerator(self.mission, self.game).generate()
-        LuaGenerator(self.game, self.mission, self.mission_data).generate()
+        LuaGenerator(
+            self.game, self.mission, self.mission_data, self.unit_map
+        ).generate()
         DrawingsGenerator(self.mission, self.game).generate()
 
         self.setup_combined_arms()
@@ -307,6 +310,13 @@ class MissionGenerator:
         aircraft_generator.spawn_unused_aircraft()
 
         self.mission_data.flights = aircraft_generator.flights
+        if any(
+            flight.friendly.is_blue
+            and flight.client_units
+            and flight.flight_type in {FlightType.RECON, FlightType.KICAS}
+            for flight in aircraft_generator.flights
+        ):
+            self.mission_data.recon_kicas_frequency = self.radio_registry.alloc_uhf()
 
         for flight in aircraft_generator.flights:
             if not flight.client_units:
@@ -380,6 +390,10 @@ class MissionGenerator:
             BriefingGenerator(self.mission, self.game),
         ]
         for gen in gens:
+            if mission_data.recon_kicas_frequency is not None:
+                gen.add_comm(
+                    "Overlord (Recon/KICAS)", mission_data.recon_kicas_frequency
+                )
             for dynamic_runway in mission_data.runways:
                 gen.add_dynamic_runway(dynamic_runway)
 

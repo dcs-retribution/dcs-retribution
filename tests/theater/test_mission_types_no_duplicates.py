@@ -8,7 +8,9 @@ import pytest
 # parametrization below discovers them all.
 import game.theater.controlpoint  # noqa: F401
 import game.theater.theatergroundobject  # noqa: F401
+from game.ato.flighttype import FlightType
 from game.theater.missiontarget import MissionTarget
+from game.theater.searcharea import SearchArea
 
 
 def _concrete_mission_targets() -> list[type[MissionTarget]]:
@@ -42,6 +44,8 @@ def test_mission_types_have_no_duplicates(
     target: Any = object.__new__(cls)
     target.is_friendly = MagicMock(return_value=friendly)
     target.total_aircraft_parking = MagicMock(return_value=1)
+    if isinstance(target, SearchArea):
+        target.role = FlightType.RECON
 
     types = list(target.mission_types(MagicMock()))
 

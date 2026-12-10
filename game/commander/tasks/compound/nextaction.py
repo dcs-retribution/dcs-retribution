@@ -16,6 +16,7 @@ from game.commander.tasks.compound.interdictreinforcements import (
 )
 from game.commander.tasks.compound.protectairspace import ProtectAirSpace
 from game.commander.tasks.compound.recoverysupport import RecoverySupport
+from game.commander.tasks.compound.searchareas import PlanSearchAreas
 from game.commander.tasks.compound.theatersupport import TheaterSupport
 from game.commander.theaterstate import TheaterState
 from game.htn import CompoundTask, Method
@@ -37,4 +38,5 @@ class PlanNextAction(CompoundTask[TheaterState]):
         yield [AttackMotorpools()]
         yield [AttackShips()]
         yield [DegradeIads()]
+        yield [PlanSearchAreas()]
         yield [RecoverySupport()]  # for recovery tankers

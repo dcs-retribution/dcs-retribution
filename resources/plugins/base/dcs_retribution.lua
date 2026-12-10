@@ -17,6 +17,27 @@ local function ends_with(str, ending)
    return ending == "" or str:sub(-#ending) == ending
 end
 
+-- Recon/KICAS reporting payload (tk dr-vcrn). recon_reporting.lua defines
+-- recon_reporting.export(); until it loads (or on missions without it) there
+-- is no payload and the key is omitted from the state file, which the Python
+-- parser treats as no records - never as fabricated history.
+function recon_reporting_payload()
+    local payload = {}
+    if recon_reporting ~= nil and type(recon_reporting.export) == "function" then
+        local ok, value = pcall(recon_reporting.export)
+        if ok and type(value) == "table" then
+            payload = value
+        end
+    end
+    if collateral ~= nil and type(collateral.writer) == "function" then
+        local ok, value = pcall(collateral.writer)
+        if ok and type(value) == "table" then
+            payload.collateral = value.results
+        end
+    end
+    return next(payload) and payload or nil
+end
+
 local function messageAll(message)
     local msg = {}
     msg.text = message
@@ -47,6 +68,9 @@ function write_state()
 		["kill_events"] = kill_events,
         ["mission_ended"] = mission_ended,
         ["destroyed_objects_positions"] = destroyed_objects_positions,
+        -- Additive Recon/KICAS reporting payload (tk dr-vcrn). Guarded because
+        -- the first write can be scheduled before recon_reporting.lua loads.
+        ["recon_reporting"] = recon_reporting_payload(),
     }
     local ok, write_error = pcall(function()
         fp:write(json:encode(game_state))
@@ -204,6 +228,9 @@ local function onEvent(event)
     if event.id == world.event.S_EVENT_MISSION_END then
         mission_ended = true
         dirty_state = true
+        if recon_reporting ~= nil and type(recon_reporting.finalize) == "function" then
+            pcall(recon_reporting.finalize)
+        end
         if pcall(write_state) then
             dirty_state = false
         end

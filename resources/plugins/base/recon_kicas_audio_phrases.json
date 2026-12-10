@@ -1,0 +1,13 @@
+{
+  "report_acknowledged": "Overlord: report received.",
+  "clearance_prompt": "Overlord: is the reported area safe to attack? Respond SAFE or UNSAFE.",
+  "clearance_safe": "Overlord: copy SAFE. Attack commands are available for the reported threats.",
+  "clearance_unsafe": "Overlord: copy UNSAFE. Wingmen will hold fire.",
+  "reprimand": "Overlord: civilian property struck. All friendly income for this turn is forfeited.",
+  "attack_ordered": "Wingmen: engaging the designated threat only.",
+  "recall": "Wingmen: breaking off and rejoining formation. Weapons already released cannot be recalled.",
+  "attack_complete": "Wingmen: target destroyed. Rejoining formation.",
+  "winchester": "Wingmen: Winchester on relevant ground-attack stores. Rejoining formation.",
+  "rejoin": "Wingmen: rejoined formation.",
+  "wingmen_lost": "Overlord: attack wingmen are no longer available. Attack ended."
+}

@@ -27,6 +27,7 @@ from dcs.translation import String
 from dcs.triggers import Event, TriggerCondition, TriggerOnce
 from dcs.unit import Skill
 
+from game import fog
 from game.theater import Airfield
 from game.theater.controlpoint import Fob, TRIGGER_RADIUS_CAPTURE
 
@@ -137,7 +138,24 @@ class TriggerGenerator:
                         continue
 
                     seen.add(ground_object.obj_name)
-                    for location in ground_object.mark_locations:
+                    # With campaign fog enabled, generated marks must not
+                    # disclose undiscovered enemy locations. Reported enemy
+                    # locations are marked once, at the position last
+                    # observed, rather than at live sub-unit positions.
+                    if cp.captured.is_red and fog.fog_enabled(self.game):
+                        site_intel = self.game.intel.known_site(ground_object.id)
+                        if site_intel is None:
+                            continue
+                        locations = [
+                            Point(
+                                site_intel.position[0],
+                                site_intel.position[1],
+                                self.game.theater.terrain,
+                            )
+                        ]
+                    else:
+                        locations = list(ground_object.mark_locations)
+                    for location in locations:
                         zone = self.mission.triggers.add_triggerzone(
                             location, radius=10, hidden=True, name="MARK"
                         )

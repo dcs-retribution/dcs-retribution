@@ -6,6 +6,7 @@ import dcs.lua
 from dcs.forcedoptions import ForcedOptions
 from dcs.mission import Mission
 
+from game import fog
 from game.persistency import forced_options_path
 
 if TYPE_CHECKING:
@@ -18,6 +19,12 @@ class ForcedOptionsGenerator:
         self.game = game
 
     def _set_options_view(self) -> None:
+        if fog.fog_enabled(self.game):
+            # Campaign fog forces the DCS F10 fog-of-war view (allies hidden)
+            # for the generated mission. The user's ordinary visibility option
+            # is respected whenever campaign fog is off and is never mutated.
+            self.mission.forced_options.options_view = ForcedOptions.Views.Allies
+            return
         value = self.game.settings.map_coalition_visibility
         self.mission.forced_options.options_view = value
 

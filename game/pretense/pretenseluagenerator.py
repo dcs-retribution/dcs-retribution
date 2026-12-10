@@ -37,6 +37,7 @@ from pydcs_extensions import (
 
 if TYPE_CHECKING:
     from game import Game
+    from game.unitmap import UnitMap
 
 PRETENSE_RED_SIDE = 1
 PRETENSE_BLUE_SIDE = 2
@@ -62,11 +63,13 @@ class PretenseLuaGenerator(LuaGenerator):
         game: Game,
         mission: Mission,
         mission_data: MissionData,
+        unit_map: UnitMap,
     ) -> None:
         super().__init__(
             game,
             mission,
             mission_data,
+            unit_map,
         )
 
         self.game = game

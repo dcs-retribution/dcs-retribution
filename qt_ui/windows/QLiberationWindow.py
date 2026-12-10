@@ -26,6 +26,7 @@ from game.layout import LAYOUTS
 from game.persistency import pre_pretense_backups_dir
 from game.pretense.pretensemissiongenerator import PretenseMissionGenerator
 from game.server import EventStream, GameContext
+from game import fog
 from game.server.dependencies import QtCallbacks, QtContext
 from game.theater import ControlPoint, MissionTarget, TheaterGroundObject
 from game.theater.controlpoint import motorpools_inside_capture_zone
@@ -641,6 +642,10 @@ class QLiberationWindow(QMainWindow):
         self.game_model.init_comms_registry()
 
     def open_tgo_info_dialog(self, tgo: TheaterGroundObject) -> None:
+        if self.game is not None and not fog.player_visible_ground_object(
+            self.game, tgo
+        ):
+            return
         QGroundObjectMenu(self, tgo, tgo.control_point, self.game_model).show()
 
     def open_control_point_info_dialog(self, cp: ControlPoint) -> None:

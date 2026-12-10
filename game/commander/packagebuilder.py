@@ -3,7 +3,8 @@ from __future__ import annotations
 from typing import Optional, TYPE_CHECKING
 
 from game.ato.flightmember import apply_default_player_laser_code
-from game.theater import ControlPoint, MissionTarget, OffMapSpawn
+from game.settings import AutoAtoBehavior
+from game.theater import ControlPoint, MissionTarget, OffMapSpawn, Player
 from game.utils import nautical_miles
 from ..ato import FlightType
 from ..ato.flight import Flight
@@ -82,6 +83,12 @@ class PackageBuilder:
             start_type,
             divert=self.find_divert_field(squadron.aircraft, squadron.location),
         )
+        if plan.task.requires_client and not reserve_client_slot(flight):
+            # No player slot could be reserved, and these mission types are
+            # only planned for player-controlled flights. Release the flight
+            # and report the task as missing.
+            flight.return_pilots_and_aircraft()
+            return False
         for member in flight.iter_members():
             apply_default_player_laser_code(
                 member,
@@ -128,3 +135,24 @@ class PackageBuilder:
         flights = list(self.package.flights)
         for flight in flights:
             self.package.remove_flight(flight)
+
+
+def reserve_client_slot(flight: Flight) -> bool:
+    """Assigns an available player pilot to the flight lead seat.
+
+    Used by the automatic planner for mission types that are only planned for
+    player-controlled flights. Pilots already assigned to other flights are
+    never taken. Returns False if the squadron has no available player pilots,
+    or if the player's automatic ATO behavior forbids assigning player pilots.
+    """
+    squadron = flight.squadron
+    if (
+        squadron.player is Player.BLUE
+        and squadron.settings.auto_ato_behavior is AutoAtoBehavior.Never
+    ):
+        return False
+    pilot = next((p for p in squadron.available_pilots if p.player), None)
+    if pilot is None:
+        return False
+    flight.set_pilot(0, pilot)
+    return True

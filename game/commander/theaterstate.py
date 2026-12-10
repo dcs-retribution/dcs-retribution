@@ -10,6 +10,7 @@ from typing import Optional, TYPE_CHECKING, Union, Dict
 
 from game.commander.battlepositions import BattlePositions
 from game.commander.objectivefinder import ObjectiveFinder
+from game.ato.flighttype import FlightType
 from game.db import GameDb
 from game.ground_forces.combat_stance import CombatStance
 from game.htn import WorldState
@@ -21,6 +22,13 @@ from game.theater import (
     FrontLine,
     MissionTarget,
     Player,
+    SearchArea,
+)
+from game.theater.searcharea import (
+    KICAS_SEARCH_AREA_OFFSET,
+    KICAS_SEARCH_AREA_SIZE,
+    RECON_SEARCH_AREA_OFFSET,
+    RECON_SEARCH_AREA_SIZE,
 )
 from game.theater.theatergroundobject import (
     BuildingGroundObject,
@@ -31,6 +39,7 @@ from game.theater.theatergroundobject import (
     VehicleGroupGroundObject,
 )
 from game.threatzones import ThreatZones
+from game.utils import Distance
 
 if TYPE_CHECKING:
     from game import Game
@@ -56,6 +65,8 @@ class TheaterState(WorldState["TheaterState"]):
     active_front_lines: list[FrontLine]
     front_line_stances: dict[FrontLine, Optional[CombatStance]]
     vulnerable_front_lines: list[FrontLine]
+    recon_areas: list[SearchArea]
+    kicas_areas: list[SearchArea]
     aewc_targets: list[MissionTarget]
     refueling_targets: list[MissionTarget]
     recovery_targets: dict[ControlPoint, int]
@@ -125,6 +136,8 @@ class TheaterState(WorldState["TheaterState"]):
             active_front_lines=list(self.active_front_lines),
             front_line_stances=dict(self.front_line_stances),
             vulnerable_front_lines=list(self.vulnerable_front_lines),
+            recon_areas=list(self.recon_areas),
+            kicas_areas=list(self.kicas_areas),
             aewc_targets=list(self.aewc_targets),
             refueling_targets=list(self.refueling_targets),
             recovery_targets=dict(self.recovery_targets),
@@ -190,6 +203,25 @@ class TheaterState(WorldState["TheaterState"]):
             if not bp.blocking_capture or cp.is_fleet
         ]
 
+        front_lines = list(finder.front_lines())
+
+        def search_areas(
+            role: FlightType, size: Distance, offset: Distance
+        ) -> list[SearchArea]:
+            areas = []
+            for front_line in front_lines:
+                area = SearchArea.from_frontline(
+                    front_line,
+                    player,
+                    game.theater,
+                    role=role,
+                    size=size,
+                    offset=offset,
+                )
+                if area is not None:
+                    areas.append(area)
+            return areas
+
         aewc_targets = [cp for cp in finder.friendly_control_points() if cp.is_carrier]
         aewc_targets.append(finder.farthest_friendly_control_point())
 
@@ -199,9 +231,15 @@ class TheaterState(WorldState["TheaterState"]):
                 cp: 2 * barcap_rounds if cp.is_fleet else barcap_rounds
                 for cp in finder.vulnerable_control_points()
             },
-            active_front_lines=list(finder.front_lines()),
-            front_line_stances={f: None for f in finder.front_lines()},
-            vulnerable_front_lines=list(finder.front_lines()),
+            active_front_lines=front_lines,
+            front_line_stances={f: None for f in front_lines},
+            vulnerable_front_lines=list(front_lines),
+            recon_areas=search_areas(
+                FlightType.RECON, RECON_SEARCH_AREA_SIZE, RECON_SEARCH_AREA_OFFSET
+            ),
+            kicas_areas=search_areas(
+                FlightType.KICAS, KICAS_SEARCH_AREA_SIZE, KICAS_SEARCH_AREA_OFFSET
+            ),
             aewc_targets=list(aewc_targets),
             refueling_targets=[finder.closest_friendly_control_point()],
             recovery_targets={cp: 0 for cp in finder.friendly_naval_control_points()},

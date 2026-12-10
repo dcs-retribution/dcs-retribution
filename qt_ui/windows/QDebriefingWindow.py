@@ -49,14 +49,16 @@ class LossGrid(QGridLayout):
 
         # TODO: Display dead ground object units and runways.
 
-    def add_loss_rows(self, losses: Dict[T, int], make_name: Callable[[T], str]):
+    def add_loss_rows(
+        self, losses: Dict[T, int], make_name: Callable[[T], str]
+    ) -> None:
         for unit_type, count in losses.items():
             row = self.rowCount()
             try:
                 name = make_name(unit_type)
             except AttributeError:
                 logging.exception(f"Could not make unit name for {unit_type}")
-                name = unit_type.id
+                name = getattr(unit_type, "id", str(unit_type))
             self.addWidget(QLabel(name), row, 0)
             self.addWidget(QLabel(str(count)), row, 1)
 
@@ -108,8 +110,26 @@ class QDebriefingWindow(QDialog):
         )
         layout.addWidget(enemy_lost_units, 1)
 
+        collateral_records = getattr(debriefing, "collateral_results", ())
+        income = getattr(debriefing.game.blue, "last_turn_income", None)
+        if any(getattr(record, "qualifies", False) for record in collateral_records):
+            layout.addWidget(
+                QLabel(
+                    "Overlord reprimand: protected civilian buildings were destroyed. "
+                    "Normal coalition income for this turn is forfeited."
+                )
+            )
+        if income is not None:
+            turn, gross, forfeiture, net = income
+            layout.addWidget(
+                QLabel(
+                    f"Turn {turn + 1} income: gross {gross:.1f}M, "
+                    f"forfeited {forfeiture:.1f}M, net {net:.1f}M"
+                )
+            )
+
         okay = QPushButton("Okay")
-        okay.clicked.connect(self.close)
+        getattr(okay, "clicked").connect(self.close)
         layout.addWidget(okay)
 
     def closeEvent(self, event: QCloseEvent) -> None:

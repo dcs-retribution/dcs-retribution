@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
     QGridLayout,
 )
 
-from game import Game
+from game import Game, fog
 from game.ato.flighttype import FlightType
 from game.config import RUNWAY_REPAIR_COST
 from game.radio.ICLSContainer import ICLSContainer
@@ -286,6 +286,14 @@ class QBaseMenu2(QDialog):
         self.repair_button.setVisible(False)
         self.repair_button.setDisabled(True)
 
+    @property
+    def hides_enemy_live_details(self) -> bool:
+        return self.enemy_details_are_hidden(self.cp, self.game_model.game)
+
+    @staticmethod
+    def enemy_details_are_hidden(cp: ControlPoint, game: Game) -> bool:
+        return fog.fog_enabled(game) and cp.captured.is_red
+
     def update_intel_summary(self) -> None:
         parking_type_all = ParkingType(
             fixed_wing=True, fixed_wing_stol=True, rotary_wing=True
@@ -332,6 +340,20 @@ class QBaseMenu2(QDialog):
         mixed_parking = [
             slot for slot in self.cp.parking_slots if slot.helicopter and slot.airplanes
         ]
+        if self.hides_enemy_live_details:
+            self.intel_summary.setText(
+                "\n".join(
+                    [
+                        f"{len(fixed_wing_airfield_parking)} fixed-wing only parking",
+                        f"{len(rotary_wing_airfield_parking) + helipads} rotary-wing only parking",
+                        f"{len(mixed_parking)} mixed parking",
+                        f"{ground_spawn_parking} ground spawns",
+                    ]
+                )
+            )
+            self.intel_summary.setToolTip("")
+            return
+        self.intel_summary.setToolTip(self.generate_intel_tooltip())
         self.intel_summary.setText(
             "\n".join(
                 [

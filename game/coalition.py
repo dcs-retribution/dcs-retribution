@@ -44,6 +44,12 @@ class Coalition:
         self.air_wing = AirWing(player, game, self.faction)
         self.armed_forces = ArmedForces(self.faction)
         self.transfers = PendingTransfers(game, player)
+        # Set by committed mission results when qualifying KICAS collateral is
+        # established. Persisted with the coalition so turn retries/save-load
+        # cannot apply the same forfeiture more than once.
+        self.collateral_forfeiture_turn: Optional[int] = None
+        self.last_turn_income: Optional[tuple[int, float, float, float]] = None
+        self.last_income_turn_committed: Optional[int] = None
 
         # Late initialized because the two coalitions in the game are mutually
         # dependent, so must be both constructed before this property can be set.
@@ -111,6 +117,12 @@ class Coalition:
                 state["player"] = Player.RED
 
         self.__dict__.update(state)
+        if not hasattr(self, "collateral_forfeiture_turn"):
+            self.collateral_forfeiture_turn = None
+        if not hasattr(self, "last_turn_income"):
+            self.last_turn_income = None
+        if not hasattr(self, "last_income_turn_committed"):
+            self.last_income_turn_committed = None
 
     def set_opponent(self, opponent: Coalition) -> None:
         if self._opponent is not None:
@@ -124,6 +136,11 @@ class Coalition:
 
     def adjust_budget(self, amount: float) -> None:
         self.budget += amount
+
+    def mark_collateral_forfeiture(self, turn: int) -> None:
+        """Forfeit this coalition's normal income for a completed turn once."""
+        if self.player.is_blue and turn >= 0:
+            self.collateral_forfeiture_turn = turn
 
     def compute_threat_zones(self, events: GameUpdateEvents) -> None:
         self._threat_zone = ThreatZones.for_faction(self.game, self.player)
@@ -150,7 +167,24 @@ class Coalition:
         `Game.finish_turn`.
         """
         self.air_wing.end_turn()
-        self.budget += Income(self.game, self.player).total
+        completed_turn = self.game.turn - 1
+        if self.last_income_turn_committed == completed_turn:
+            return
+        gross_income = Income(self.game, self.player).total
+        forfeiture = (
+            gross_income
+            if self.player.is_blue and self.collateral_forfeiture_turn == completed_turn
+            else 0.0
+        )
+        net_income = gross_income - forfeiture
+        self.last_turn_income = (
+            completed_turn,
+            gross_income,
+            forfeiture,
+            net_income,
+        )
+        self.last_income_turn_committed = completed_turn
+        self.budget += net_income
 
         # Need to recompute before transfers and deliveries to account for captures.
         # This happens in in initialize_turn as well, because cheating doesn't advance a

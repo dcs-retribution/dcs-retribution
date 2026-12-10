@@ -18,6 +18,24 @@ export function TgoTooltip(props: { tgo: TgoModel }) {
       {`${props.tgo.name} (${props.tgo.control_point_name})`}
       <br />
       <SplitLines items={props.tgo.units} />
+      {props.tgo.intel_age_turns !== undefined && (
+        <>
+          <br />
+          {`Intel: ${props.tgo.intel_age_turns} ${
+            props.tgo.intel_age_turns === 1 ? "turn" : "turns"
+          } old`}
+        </>
+      )}
+      {props.tgo.health !== undefined && (
+        <>
+          <br />
+          {`Health: ${capitalize(props.tgo.health)}`}
+        </>
+      )}
     </Tooltip>
   );
+}
+
+function capitalize(text: string) {
+  return text.charAt(0).toUpperCase() + text.slice(1);
 }

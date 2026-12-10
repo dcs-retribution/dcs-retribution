@@ -17,8 +17,24 @@
             "mnemonic": "retribution"
         },
         {
-            "file": "moose.lua",
+            "file": "Moose.lua",
             "mnemonic": "moose"
+        },
+        {
+            "file": "recon_kicas_audio.lua",
+            "mnemonic": "recon_kicas_audio"
+        },
+        {
+            "file": "recon_reporting.lua",
+            "mnemonic": "recon_reporting"
+        },
+        {
+            "file": "collateral.lua",
+            "mnemonic": "collateral"
+        },
+        {
+            "file": "kicas.lua",
+            "mnemonic": "kicas"
         },
         {
             "file": "water_relocate.lua",
@@ -29,5 +45,18 @@
             "mnemonic": "land_relocate"
         }
     ],
-    "configurationWorkOrders": []
+    "configurationWorkOrders": [],
+    "otherResourceFiles": [
+        "SoundFiles/dr_recon_kicas_report_acknowledged.ogg",
+        "SoundFiles/dr_recon_kicas_clearance_prompt.ogg",
+        "SoundFiles/dr_recon_kicas_clearance_safe.ogg",
+        "SoundFiles/dr_recon_kicas_clearance_unsafe.ogg",
+        "SoundFiles/dr_recon_kicas_reprimand.ogg",
+        "SoundFiles/dr_recon_kicas_attack_ordered.ogg",
+        "SoundFiles/dr_recon_kicas_recall.ogg",
+        "SoundFiles/dr_recon_kicas_attack_complete.ogg",
+        "SoundFiles/dr_recon_kicas_winchester.ogg",
+        "SoundFiles/dr_recon_kicas_rejoin.ogg",
+        "SoundFiles/dr_recon_kicas_wingmen_lost.ogg"
+    ]
 }

@@ -5,6 +5,7 @@ from uuid import UUID
 
 from pydantic import BaseModel
 
+from game import fog
 from game.server.combat.models import FrozenCombatJs
 from game.server.controlpoints.models import ControlPointJs
 from game.server.flights.models import FlightJs
@@ -12,7 +13,7 @@ from game.server.frontlines.models import FrontLineJs
 from game.server.iadsnetwork.models import IadsConnectionJs
 from game.server.leaflet import LeafletPoint
 from game.server.mapzones.models import ThreatZonesJs, UnculledZoneJs
-from game.server.navmesh.models import NavMeshJs
+from game.server.navmesh.models import NavMeshJs, NavMeshesJs
 from game.server.supplyroutes.models import SupplyRouteJs
 from game.server.tgos.models import TgoJs
 from game.theater import Player
@@ -54,7 +55,7 @@ class GameUpdateEventsJs(BaseModel):
         # because we need to send the unload event.
         new_combats = []
         updated_combats = []
-        updated_navmeshes = {}
+        updated_navmeshes: dict[Player, NavMeshJs] = {}
         updated_threat_zones = {}
         updated_unculled_zones = []
         updated_iads = []
@@ -62,23 +63,25 @@ class GameUpdateEventsJs(BaseModel):
         updated_front_lines = []
         if game is not None:
             new_combats = [
-                FrozenCombatJs.for_combat(c, game.theater) for c in events.new_combats
+                FrozenCombatJs.for_combat_in_game(c, game.theater, game)
+                for c in events.new_combats
             ]
             updated_combats = [
-                FrozenCombatJs.for_combat(c, game.theater)
+                FrozenCombatJs.for_combat_in_game(c, game.theater, game)
                 for c in events.updated_combats
             ]
-            updated_navmeshes = {
-                player: NavMeshJs.from_navmesh(mesh, game)
-                for player, mesh in events.navmesh_updates.items()
-            }
+            updated_navmeshes = {}
+            for player, mesh in events.navmesh_updates.items():
+                updated_navmeshes[player] = NavMeshesJs.for_player_in_game(player, game)
             updated_threat_zones = {
-                player: ThreatZonesJs.from_zones(zones, game.theater)
-                for player, zones in events.threat_zones_updated.items()
+                player: ThreatZonesJs.for_player_in_game(player, game)
+                for player, _ in events.threat_zones_updated.items()
             }
             updated_unculled_zones = UnculledZoneJs.from_game(game)
             for node in events.updated_iads:
-                updated_iads.extend(IadsConnectionJs.connections_for_node(node))
+                updated_iads.extend(
+                    IadsConnectionJs.connections_for_node_in_game(node, game)
+                )
             if events.updated_supply_routes:
                 updated_supply_routes = SupplyRouteJs.all_in_game(game)
             for route in updated_supply_routes:
@@ -110,10 +113,20 @@ class GameUpdateEventsJs(BaseModel):
             deselected_flight=events.deselected_flight,
             updated_front_lines=updated_front_lines,
             deleted_front_lines=events.deleted_front_lines,
-            updated_tgos=[TgoJs.for_tgo(tgo) for tgo in events.updated_tgos],
+            updated_tgos=[
+                tgo_js
+                for tgo_js in (
+                    TgoJs.for_tgo_in_game(tgo, game) for tgo in events.updated_tgos
+                )
+                if tgo_js is not None
+            ],
             updated_control_points=[
-                ControlPointJs.for_control_point(cp)
-                for cp in events.updated_control_points
+                cp_js
+                for cp_js in (
+                    ControlPointJs.for_control_point_in_game(cp, game)
+                    for cp in events.updated_control_points
+                )
+                if cp_js is not None
             ],
             updated_iads=updated_iads,
             deleted_iads=events.deleted_iads_connections,

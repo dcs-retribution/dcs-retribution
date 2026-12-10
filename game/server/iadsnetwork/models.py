@@ -1,12 +1,17 @@
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
 from uuid import UUID
 
 from pydantic import BaseModel
 
+from game import fog
 from game.server.leaflet import LeafletPoint
 from game.theater.player import Player
 from game.theater.iadsnetwork.iadsnetwork import IadsNetworkNode, IadsNetwork
+
+if TYPE_CHECKING:
+    from game import Game
 
 
 class IadsConnectionJs(BaseModel):
@@ -28,6 +33,15 @@ class IadsConnectionJs(BaseModel):
         for node in network.nodes:
             if node.group.ground_object.id == tgo_id:
                 return IadsConnectionJs.connections_for_node(node)
+        return []
+
+    @staticmethod
+    def connections_for_tgo_in_game(
+        tgo_id: UUID, network: IadsNetwork, game: Game | None
+    ) -> list[IadsConnectionJs]:
+        for node in network.nodes:
+            if node.group.ground_object.id == tgo_id:
+                return IadsConnectionJs.connections_for_node_in_game(node, game)
         return []
 
     @staticmethod
@@ -65,6 +79,21 @@ class IadsConnectionJs(BaseModel):
             )
         return iads_connections
 
+    @staticmethod
+    def connections_for_node_in_game(
+        network_node: IadsNetworkNode, game: Game | None
+    ) -> list[IadsConnectionJs]:
+        """Player-facing IADS connections for one node.
+
+        With campaign fog enabled, enemy connections are omitted. SiteIntel
+        stores endpoint positions, but not dated topology or active state; using
+        the live network would disclose unobserved composition and liveness.
+        """
+        connections = IadsConnectionJs.connections_for_node(network_node)
+        if game is None or not fog.fog_enabled(game):
+            return connections
+        return [connection for connection in connections if connection.blue]
+
 
 class IadsNetworkJs(BaseModel):
     advanced: bool
@@ -74,12 +103,14 @@ class IadsNetworkJs(BaseModel):
         title = "IadsNetwork"
 
     @staticmethod
-    def from_network(network: IadsNetwork) -> IadsNetworkJs:
+    def from_network(network: IadsNetwork, game: Game | None = None) -> IadsNetworkJs:
         iads_connections = []
         for connection in network.nodes:
             if not connection.group.iads_role.participate:
                 continue  # Skip
-            iads_connections.extend(IadsConnectionJs.connections_for_node(connection))
+            iads_connections.extend(
+                IadsConnectionJs.connections_for_node_in_game(connection, game)
+            )
         return IadsNetworkJs(
             advanced=network.advanced_iads, connections=iads_connections
         )

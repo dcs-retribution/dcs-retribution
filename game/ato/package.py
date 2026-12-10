@@ -54,6 +54,22 @@ class Package(RadioFrequencyContainer):
     def has_players(self) -> bool:
         return any(flight.client_count for flight in self.flights)
 
+    def validate_client_slots(self) -> None:
+        """Raises ValueError if a flight has no player slot but requires one.
+
+        Some mission types (Recon and KICAS) are only planned for
+        player-controlled flights. Call this after finishing changes to the
+        package's flights to fail fast with an actionable error instead of
+        discovering the problem at mission generation time.
+        """
+        for flight in self.flights:
+            if flight.flight_type.requires_client and flight.client_count < 1:
+                raise ValueError(
+                    f"{flight.flight_type.value} flight in package {self.target.name} "
+                    "requires at least one player slot. Assign a player to the "
+                    "flight or remove it from the package."
+                )
+
     def formation_speed(self, is_helo: bool) -> Optional[Speed]:
         """The speed of the package when in formation.
 
@@ -182,6 +198,8 @@ class Package(RadioFrequencyContainer):
             FlightType.TRANSPORT,
             FlightType.AIR_ASSAULT,
             FlightType.ARMED_RECON,
+            FlightType.RECON,
+            FlightType.KICAS,
             FlightType.SEAD,
             FlightType.SEAD_SWEEP,
             FlightType.TARCAP,

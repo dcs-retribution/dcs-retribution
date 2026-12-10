@@ -1,6 +1,8 @@
 from PySide6.QtGui import QStandardItem, QStandardItemModel
+from dcs.mapping import Point
 
 from game import Game
+from game import fog
 from game.ato.flightwaypoint import FlightWaypoint
 from game.ato.flightwaypointtype import FlightWaypointType
 from game.missiongenerator.frontlineconflictdescription import (
@@ -81,6 +83,37 @@ class QPredefinedWaypointSelectionComboBox(QFilteredComboBox):
                 i = add_model_item(i, model, wpt.pretty_name, wpt)
 
         for tgo in self.game.theater.ground_objects:
+            if not fog.player_visible_ground_object(self.game, tgo):
+                # Undiscovered enemy sites are not targetable waypoints
+                # during campaign fog.
+                continue
+            if fog.fog_enabled(self.game) and tgo.control_point.captured.is_red:
+                site_intel = self.game.intel.known_site(tgo.id)
+                if site_intel is None:
+                    continue
+                position = Point(
+                    site_intel.position[0],
+                    site_intel.position[1],
+                    self.game.theater.terrain,
+                )
+                for unit_index, unit in enumerate(site_intel.units):
+                    if not unit.alive:
+                        continue
+                    wpt_name = (
+                        f"[Reported enemy location] : {unit.unit_type} #{unit_index}"
+                    )
+                    waypoint = FlightWaypoint(
+                        wpt_name,
+                        FlightWaypointType.TARGET_POINT,
+                        position,
+                        Distance.from_meters(0),
+                    )
+                    waypoint.alt_type = "RADIO"
+                    waypoint.pretty_name = wpt_name
+                    waypoint.description = "Reported enemy unit"
+                    waypoint.waypoint_type = FlightWaypointType.TARGET_POINT
+                    i = add_model_item(i, model, waypoint.pretty_name, waypoint)
+                continue
             for target_idx, target in enumerate(tgo.strike_targets):
                 wptname = f"[{tgo.obj_name}] : {target.name} #{target_idx}"
                 wpt = FlightWaypoint(
@@ -103,6 +136,8 @@ class QPredefinedWaypointSelectionComboBox(QFilteredComboBox):
 
         if self.include_airbases:
             for cp in self.game.theater.controlpoints:
+                if not fog.player_visible_control_point(self.game, cp):
+                    continue
                 if (self.include_enemy and cp.captured.is_red) or (
                     self.include_friendly and cp.captured.is_blue
                 ):

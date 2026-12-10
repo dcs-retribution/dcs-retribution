@@ -177,9 +177,6 @@ class QPackageDialog(QDialog):
         )
 
     def on_save(self) -> None:
-        # TODO: Cache package start state and only update if valid
-        if not self.package_valid():
-            return
         self.save_tot()
 
     def save_tot(self) -> None:
@@ -283,12 +280,33 @@ class QPackageDialog(QDialog):
         self.package_model.package.frequency = None
         self.package_freq_text.setText("AUTO")
 
+    def accept(self) -> None:
+        """Keep invalid packages open so the player can correct them."""
+        if self.package_valid():
+            super().accept()
+
     def package_valid(self) -> bool:
         """Validates the package before saving.
 
         Returns:
             True if the package is valid, False otherwise.
         """
+        # Search-area roles (Recon and KICAS) are only flown by players.
+        # Reject a flight with no client slot when the package is saved --
+        # whether it is being created or edited -- with an actionable
+        # message instead of failing later at mission generation.
+        for flight in self.package_model.package.flights:
+            if flight.flight_type.requires_client and flight.client_count < 1:
+                QMessageBox.critical(
+                    self,
+                    "Invalid Flight",
+                    f"{flight.flight_type.value} flight in "
+                    f"{self.package_model.package.target.name} requires at "
+                    "least one client slot. Assign a player to the flight or "
+                    "remove it from the package.",
+                    QMessageBox.StandardButton.Ok,
+                )
+                return False
         # Validate the package has more than just escort flights but allow empty packages
         if len(self.package_model.package.flights) == 0:
             return True
@@ -353,8 +371,6 @@ class QNewPackageDialog(QPackageDialog):
         Empty packages may be created. They can be modified later, and will have
         no effect if empty when the mission is generated.
         """
-        if not super().package_valid():
-            return
         super().on_save()
         self.ato_model.add_package(self.package_model.package)
 

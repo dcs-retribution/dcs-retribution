@@ -35,7 +35,13 @@ def get_control_point(
             status.HTTP_404_NOT_FOUND,
             detail=f"Game has no control point with ID {cp_id}",
         )
-    return ControlPointJs.for_control_point(cp)
+    cp_js = ControlPointJs.for_control_point_in_game(cp, game)
+    if cp_js is None:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND,
+            detail=f"Game has no control point with ID {cp_id}",
+        )
+    return cp_js
 
 
 @router.get(

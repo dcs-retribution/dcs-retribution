@@ -1,11 +1,65 @@
 from uuid import UUID
 
+from dcs.mapping import LatLng
 from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel
 
 from game import Game
+from game.ato.flighttype import FlightType
+from game.server.controlpoints.models import ControlPointJs
+from game.server.tgos.models import TgoJs
+from game.theater import Player
+from game.theater.searcharea import SEARCH_AREA_SIZES, manual_search_area
 from ..dependencies import GameContext, QtCallbacks, QtContext
 
 router: APIRouter = APIRouter(prefix="/qt")
+
+
+class NewSearchAreaPackage(BaseModel):
+    """Request to open the package dialog for a player-placed search area."""
+
+    role: str
+    lat: float
+    lng: float
+
+
+@router.post(
+    "/create-package/search-area",
+    operation_id="open_new_search_area_package_dialog",
+    status_code=status.HTTP_200_OK,
+)
+def new_search_area_package(
+    spec: NewSearchAreaPackage,
+    game: Game = Depends(GameContext.require),
+    qt: QtCallbacks = Depends(QtContext.get),
+) -> None:
+    try:
+        role = FlightType.from_name(spec.role)
+    except KeyError:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Unknown mission type {spec.role}. Use Recon or KICAS.",
+        ) from None
+    if role not in SEARCH_AREA_SIZES:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"{role.value} packages are not planned against search areas.",
+        )
+    area = manual_search_area(
+        game.theater,
+        LatLng(spec.lat, spec.lng),
+        role,
+        game.coalition_for(Player.BLUE),
+    )
+    if area is None:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=(
+                "The selected center cannot be represented on this terrain. "
+                "Pick a point inside the map bounds."
+            ),
+        )
+    qt.create_new_package(area)
 
 
 @router.post(
@@ -31,7 +85,13 @@ def new_tgo_package(
     game: Game = Depends(GameContext.require),
     qt: QtCallbacks = Depends(QtContext.get),
 ) -> None:
-    qt.create_new_package(game.db.tgos.get(tgo_id))
+    tgo = game.db.tgos.get(tgo_id)
+    if TgoJs.for_tgo_in_game(tgo, game) is None:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND,
+            detail=f"Game has no TGO with ID {tgo_id}",
+        )
+    qt.create_new_package(tgo)
 
 
 @router.post(
@@ -44,7 +104,13 @@ def show_tgo_info(
     game: Game = Depends(GameContext.require),
     qt: QtCallbacks = Depends(QtContext.get),
 ) -> None:
-    qt.show_tgo_info(game.db.tgos.get(tgo_id))
+    tgo = game.db.tgos.get(tgo_id)
+    if TgoJs.for_tgo_in_game(tgo, game) is None:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND,
+            detail=f"Game has no TGO with ID {tgo_id}",
+        )
+    qt.show_tgo_info(tgo)
 
 
 @router.post(
@@ -58,7 +124,7 @@ def new_cp_package(
     qt: QtCallbacks = Depends(QtContext.get),
 ) -> None:
     cp = game.theater.find_control_point_by_id(cp_id)
-    if cp is None:
+    if cp is None or ControlPointJs.for_control_point_in_game(cp, game) is None:
         raise HTTPException(
             status.HTTP_404_NOT_FOUND,
             detail=f"Game has no control point with ID {cp_id}",
@@ -96,7 +162,7 @@ def show_control_point_info(
     qt: QtCallbacks = Depends(QtContext.get),
 ) -> None:
     cp = game.theater.find_control_point_by_id(cp_id)
-    if cp is None:
+    if cp is None or ControlPointJs.for_control_point_in_game(cp, game) is None:
         raise HTTPException(
             status.HTTP_404_NOT_FOUND,
             detail=f"Game has no control point with ID {cp_id}",

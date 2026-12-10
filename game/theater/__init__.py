@@ -4,4 +4,11 @@ from .controlpoint import *
 from .frontline import FrontLine
 from .landmap import *
 from .missiontarget import MissionTarget
+from .searcharea import (
+    KICAS_SEARCH_AREA_OFFSET,
+    KICAS_SEARCH_AREA_SIZE,
+    RECON_SEARCH_AREA_OFFSET,
+    RECON_SEARCH_AREA_SIZE,
+    SearchArea,
+)
 from .theatergroundobject import SamGroundObject

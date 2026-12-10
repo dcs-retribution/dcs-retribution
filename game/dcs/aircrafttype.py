@@ -283,6 +283,18 @@ class AircraftType(UnitType[Type[FlyingType]]):
             ):
                 enrich[FlightType.ARMED_RECON] = value
 
+        if FlightType.RECON not in self.task_priorities:
+            if (value := self.task_priorities.get(FlightType.ARMED_RECON)) or (
+                value := self.task_priorities.get(FlightType.CAS)
+            ):
+                enrich[FlightType.RECON] = value
+
+        if FlightType.KICAS not in self.task_priorities:
+            if (value := self.task_priorities.get(FlightType.ARMED_RECON)) or (
+                value := self.task_priorities.get(FlightType.BAI)
+            ):
+                enrich[FlightType.KICAS] = value
+
         if FlightType.RECOVERY not in self.task_priorities:
             if (
                 value := self.task_priorities.get(FlightType.REFUELING)
@@ -646,6 +658,20 @@ class AircraftType(UnitType[Type[FlyingType]]):
                 task_priorities[FlightType.ARMED_RECON] = task_priorities[
                     FlightType.BAI
                 ]
+        if FlightType.RECON not in task_priorities:
+            if FlightType.ARMED_RECON in task_priorities:
+                task_priorities[FlightType.RECON] = task_priorities[
+                    FlightType.ARMED_RECON
+                ]
+            elif FlightType.CAS in task_priorities:
+                task_priorities[FlightType.RECON] = task_priorities[FlightType.CAS]
+        if FlightType.KICAS not in task_priorities:
+            if FlightType.ARMED_RECON in task_priorities:
+                task_priorities[FlightType.KICAS] = task_priorities[
+                    FlightType.ARMED_RECON
+                ]
+            elif FlightType.BAI in task_priorities:
+                task_priorities[FlightType.KICAS] = task_priorities[FlightType.BAI]
         return task_priorities
 
     @staticmethod

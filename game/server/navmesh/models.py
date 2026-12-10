@@ -4,7 +4,9 @@ from typing import TYPE_CHECKING
 
 from pydantic import BaseModel
 
+from game import fog
 from game.server.leaflet import LeafletPoly, ShapelyUtil
+from game.theater import Player
 
 if TYPE_CHECKING:
     from game import Game
@@ -46,8 +48,15 @@ class NavMeshesJs(BaseModel):
         title = "NavMeshes"
 
     @staticmethod
+    def for_player_in_game(player: Player, game: Game) -> NavMeshJs:
+        """Serialize a route mesh for the player-facing map overlay."""
+        if fog.fog_enabled(game):
+            return NavMeshJs(polys=[])
+        return NavMeshJs.from_navmesh(game.coalition_for(player).nav_mesh, game)
+
+    @staticmethod
     def from_game(game: Game) -> NavMeshesJs:
         return NavMeshesJs(
-            blue=NavMeshJs.from_navmesh(game.blue.nav_mesh, game),
-            red=NavMeshJs.from_navmesh(game.red.nav_mesh, game),
+            blue=NavMeshesJs.for_player_in_game(Player.BLUE, game),
+            red=NavMeshesJs.for_player_in_game(Player.RED, game),
         )
