@@ -729,6 +729,7 @@ def test_unknown_enemy_fob_is_hidden_and_range_route_is_404(
 ) -> None:
     _patch_latlng(monkeypatch)
     game = _fog_game(enabled=True)
+    non_building = SimpleNamespace(id=uuid4())
     structure = SimpleNamespace(id=uuid4(), is_fob_structure=True)
     fob = SimpleNamespace(
         id=uuid4(),
@@ -736,7 +737,7 @@ def test_unknown_enemy_fob_is_hidden_and_range_route_is_404(
         captured=Player.RED,
         is_fob=True,
         moveable=False,
-        ground_objects=[structure],
+        ground_objects=[non_building, structure],
     )
     game.theater.find_control_point_by_id = lambda _id: fob
 
@@ -753,6 +754,7 @@ def test_known_enemy_fob_uses_dated_structure_intel_only(
 ) -> None:
     _patch_latlng(monkeypatch)
     game = _fog_game(enabled=True, turn=5)
+    non_building = SimpleNamespace(id=uuid4())
     structure = SimpleNamespace(id=uuid4(), is_fob_structure=True)
     fob = SimpleNamespace(
         id=uuid4(),
@@ -761,7 +763,7 @@ def test_known_enemy_fob_uses_dated_structure_intel_only(
         is_fob=True,
         moveable=False,
         position=Point(12345.0, 42000.0, cast(Any, None)),
-        ground_objects=[structure],
+        ground_objects=[non_building, structure],
     )
     fob.sidc = lambda: _control_point(Player.RED).sidc()
     game.intel.report_site(

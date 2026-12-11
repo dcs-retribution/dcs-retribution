@@ -85,7 +85,7 @@ def control_point_site_id(control_point: ControlPoint) -> UUID | None:
 def fob_site_id(control_point: ControlPoint) -> UUID | None:
     """Return a FOB's structure TGO id, if its site structure is present."""
     for ground_object in getattr(control_point, "ground_objects", ()):
-        if ground_object.is_fob_structure:
+        if getattr(ground_object, "is_fob_structure", False):
             return ground_object.id
     return None
 
