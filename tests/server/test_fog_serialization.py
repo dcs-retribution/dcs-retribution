@@ -17,6 +17,7 @@ from shapely.geometry import Point as ShapelyPoint
 from shapely.geometry import Polygon
 
 from game import fog
+from game.data.groups import GroupTask
 from game.intel import IntelStore, SiteObservation, UnitObservation
 from game.server.controlpoints.models import ControlPointJs
 from game.server.controlpoints.routes import get_control_point
@@ -122,6 +123,7 @@ def test_known_red_tgo_serializes_snapshot_not_live(
     _patch_latlng(monkeypatch)
     game = _fog_game(enabled=True, turn=5)
     sam = _red_site(known=True, game=game, reported_turn=3)
+    sam.groups = [SimpleNamespace(ground_object=SimpleNamespace(task=GroupTask.MERAD))]  # type: ignore[list-item]
 
     # The campaign moved and reinforced the site after the report; knowledge
     # must not follow the live object.
@@ -131,6 +133,8 @@ def test_known_red_tgo_serializes_snapshot_not_live(
     assert js is not None
     assert (js.position.lat, js.position.lng) == (5000.0, 9000.0)
     assert js.units == ["SA-11"]
+    assert js.task is None
+    assert js.dict()["task"] is None
     # Rings are live capability data the snapshot does not carry.
     assert js.threat_ranges == []
     assert js.detection_ranges == []

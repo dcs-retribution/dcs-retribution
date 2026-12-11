@@ -130,7 +130,7 @@ class TgoJs(BaseModel):
                     entity=tgo.symbol_set_and_entity[1],
                 )
             ),
-            task=tgo.groups[0].ground_object.task if tgo.groups else None,
+            task=None,
             mobile=False,
             destination=None,
             intel_age_turns=site_intel.age_at(game.turn),

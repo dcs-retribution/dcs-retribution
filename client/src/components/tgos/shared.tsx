@@ -18,7 +18,7 @@ export function TgoTooltip(props: { tgo: TgoModel }) {
       {`${props.tgo.name} (${props.tgo.control_point_name})`}
       <br />
       <SplitLines items={props.tgo.units} />
-      {props.tgo.intel_age_turns !== undefined && (
+      {props.tgo.intel_age_turns != null && (
         <>
           <br />
           {`Intel: ${props.tgo.intel_age_turns} ${
@@ -26,7 +26,7 @@ export function TgoTooltip(props: { tgo: TgoModel }) {
           } old`}
         </>
       )}
-      {props.tgo.health !== undefined && (
+      {props.tgo.health != null && (
         <>
           <br />
           {`Health: ${capitalize(props.tgo.health)}`}
