@@ -533,7 +533,10 @@ class QSettingsWidget(QtWidgets.QWizardPage, SettingsContainer):
             return
         events = GameUpdateEvents()
         self.game.compute_unculled_zones(events)
-        events.update_motorpools_at(*self.game.theater.controlpoints)
+        # Settings changes refresh and publish every motorpool but never replan
+        # ATOs; reconciliation happens here on the Qt thread because payload
+        # serialization no longer reconciles.
+        self.game.refresh_motorpools(*self.game.theater.controlpoints, events=events)
         EventStream.put_nowait(events)
         GameUpdateSignal.get_instance().updateGame(self.game)
 

@@ -86,7 +86,7 @@ def create_transfer(
     destination: ControlPoint,
     units: dict[GroundUnitType, int],
     now: datetime,
-    request_airflift: bool = False,
+    request_airlift: bool = False,
 ) -> TransferOrder:
     """Create and register a transfer through the normal model pathway."""
     transfer = TransferOrder(
@@ -94,7 +94,8 @@ def create_transfer(
         destination=destination,
         units=units,
         player=origin.captured,
-        request_airflift=request_airflift,
+        # request_airflift is the persisted (pickled) field name.
+        request_airflift=request_airlift,
     )
     game_model.transfer_model.new_transfer(transfer, now)
     return transfer
@@ -118,7 +119,7 @@ def submit_transfer(
         destination,
         units,
         now,
-        request_airflift=request_airlift,
+        request_airlift=request_airlift,
     )
 
 
@@ -693,9 +694,13 @@ class PendingTransfers:
         now: datetime,
         events: GameUpdateEvents | None = None,
     ) -> None:
-        assert (
-            transfer.player == self.player
-        ), "Transfer ownership does not match the collection's player"
+        if transfer.player != self.player:
+            # Not an assert: ownership mismatches must fail even under
+            # optimized Python (-O strips asserts).
+            raise ValueError(
+                f"Transfer {transfer} is owned by {transfer.player} but was "
+                f"submitted to the {self.player} coalition's transfers"
+            )
         if events is None:
             from game.sim import GameUpdateEvents
 
@@ -706,9 +711,21 @@ class PendingTransfers:
         transfer.origin.base.commit_losses(transfer.units)
         self.pending_transfers.append(transfer)
         self.arrange_transport(transfer, now, events)
-        events.update_motorpools_at(transfer.origin)
+        # Both ends are marked: the destination's inbound-units projection
+        # changes even though its reserve does not.
+        events.update_motorpools_at(transfer.origin, transfer.destination)
         events.update_supply_routes()
         if publish_events:
+            # Standalone callers publish immediately and serialization no
+            # longer reconciles motorpools, so refresh before publication to
+            # avoid a stale payload. Callers that supply events own the
+            # refresh (the Qt model, or the following initialize_turn for
+            # end-of-turn processing). The refresh here never replans: this
+            # path may run during finish_turn, where only part of the theater
+            # has processed and rebuilding the opposing ATO would be wrong.
+            self.game.refresh_motorpools(
+                transfer.origin, transfer.destination, events=events
+            )
             from game.server import EventStream
 
             EventStream.put_nowait(events)
@@ -793,9 +810,18 @@ class PendingTransfers:
             self.cancel_transport(transfer.transport, transfer, events)
         self.pending_transfers.remove(transfer)
         transfer.origin.base.commission_units(transfer.units)
-        events.update_motorpools_at(transfer.origin)
+        # Both ends are marked: cancelling changes the destination's
+        # inbound-units projection as well as the origin's reserve.
+        events.update_motorpools_at(transfer.origin, transfer.destination)
         events.update_supply_routes()
         if publish_events:
+            # Same standalone-publication refresh as new_transfer: without it
+            # the immediately published payload would carry stale motorpool
+            # buckets. As there, this refresh never replans so a standalone
+            # call cannot rebuild the opposing ATO mid-finish_turn.
+            self.game.refresh_motorpools(
+                transfer.origin, transfer.destination, events=events
+            )
             from game.server import EventStream
 
             EventStream.put_nowait(events)

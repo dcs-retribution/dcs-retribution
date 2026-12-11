@@ -20,7 +20,6 @@ from __future__ import annotations
 from datetime import datetime
 from types import SimpleNamespace
 from typing import Any, Iterator, cast
-from unittest.mock import MagicMock
 
 from dcs.vehicles import Armor
 
@@ -49,6 +48,14 @@ class HashableCP(SimpleNamespace):
 
 def _unit_type() -> GroundUnitType:
     return next(GroundUnitType.for_dcs_type(Armor.M_1_Abrams))
+
+
+def _refresh_motorpools(
+    *control_points: Any, events: GameUpdateEvents, **_: Any
+) -> None:
+    """Test stand-in for Game.refresh_motorpools: marks the affected motorpool
+    TGOs in the given accumulator, as the game-thread helper does."""
+    events.update_motorpools_at(*control_points)
 
 
 def _motorpool_tgo(cp: Any, name: str = "pool") -> MotorpoolGroundObject:
@@ -94,6 +101,7 @@ def _make_pending(
     )
     game = SimpleNamespace(
         db=SimpleNamespace(flights=[]),
+        refresh_motorpools=_refresh_motorpools,
         transit_network_for=lambda _p: network,
         ato_for=lambda _p: SimpleNamespace(
             add_package=lambda _pkg: None,
@@ -146,8 +154,10 @@ def test_transfer_create_emits_one_final_motorpool_update(
 
     pending.new_transfer(transfer, datetime.now(), events)
 
-    # The motorpool at the origin must be in the event set exactly once.
+    # The motorpools at both ends must be in the event set exactly once: the
+    # origin reserve dropped, and the destination gained an inbound transfer.
     assert cp.ground_objects[0] in events.updated_tgos
+    assert destination.ground_objects[0] in events.updated_tgos
     assert events.updated_supply_routes
     # No internal publication.
     assert pubs == []
@@ -172,6 +182,7 @@ def test_transfer_cancel_emits_one_final_motorpool_update(
     pending.cancel_transfer(transfer, cancel_events)
 
     assert cp.ground_objects[0] in cancel_events.updated_tgos
+    assert destination.ground_objects[0] in cancel_events.updated_tgos
     assert cancel_events.updated_supply_routes
     assert pubs == []
 
@@ -191,6 +202,7 @@ def test_transfer_create_publishes_when_events_are_omitted(
 
     assert len(pubs) == 1
     assert cp.ground_objects[0] in pubs[0].updated_tgos
+    assert destination.ground_objects[0] in pubs[0].updated_tgos
     assert pubs[0].updated_supply_routes
 
 
@@ -211,6 +223,7 @@ def test_transfer_cancel_publishes_when_events_are_omitted(
 
     assert len(pubs) == 1
     assert cp.ground_objects[0] in pubs[0].updated_tgos
+    assert destination.ground_objects[0] in pubs[0].updated_tgos
     assert pubs[0].updated_supply_routes
 
 
@@ -376,6 +389,7 @@ def test_ground_purchase_emits_one_final_motorpool_update(
     )
     game = SimpleNamespace(
         settings=SimpleNamespace(enable_enemy_buy_sell=False),
+        refresh_motorpools=_refresh_motorpools,
     )
     cp.has_ground_unit_source = lambda _g: True
     adapter = GroundUnitPurchaseAdapter(
@@ -409,6 +423,7 @@ def test_ground_purchase_publishes_partial_mutation_before_later_failure(
     coalition.adjust_budget = adjust_budget
     game = SimpleNamespace(
         settings=SimpleNamespace(enable_enemy_buy_sell=False),
+        refresh_motorpools=_refresh_motorpools,
     )
     sources = iter((True, False))
     cp.has_ground_unit_source = lambda _g: next(sources)
@@ -448,6 +463,7 @@ def test_ground_sell_publishes_partial_cancellation_before_later_failure(
     coalition.adjust_budget = adjust_budget
     game = SimpleNamespace(
         settings=SimpleNamespace(enable_enemy_buy_sell=False),
+        refresh_motorpools=_refresh_motorpools,
     )
     adapter = GroundUnitPurchaseAdapter(
         cast(Any, cp), cast(Any, coalition), cast(Any, game)
@@ -477,6 +493,7 @@ def test_ground_purchase_validation_failure_does_not_publish(
     )
     game = SimpleNamespace(
         settings=SimpleNamespace(enable_enemy_buy_sell=False),
+        refresh_motorpools=_refresh_motorpools,
     )
     cp.has_ground_unit_source = lambda _g: True
     adapter = GroundUnitPurchaseAdapter(

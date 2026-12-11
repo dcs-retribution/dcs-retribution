@@ -469,9 +469,10 @@ export type Tgo = {
   position: LatLng;
   units: string[];
   reserve_units?: string[];
-  expected_inventory?: AggregateGroundUnitEntry[];
-  unrendered_reserve?: AggregateGroundUnitEntry[];
-  in_transit_units?: AggregateGroundUnitEntry[];
+  expected_inventory?: AggregateGroundUnitEntry[] | null;
+  unrendered_reserve?: AggregateGroundUnitEntry[] | null;
+  in_transit_units?: AggregateGroundUnitEntry[] | null;
+  inbound_units?: AggregateGroundUnitEntry[] | null;
   threat_ranges: number[];
   detection_ranges: number[];
   dead: boolean;

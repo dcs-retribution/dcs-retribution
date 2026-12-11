@@ -13,7 +13,12 @@ from dcs.terrain.caucasus import Caucasus
 from dcs.vehicles import Armor
 
 from game.dcs.groundunittype import GroundUnitType
-from game.missiongenerator.motorpoolpopulator import MotorpoolPopulator, _select_capped
+from game.missiongenerator.motorpoolpopulator import (
+    MotorpoolPopulator,
+    projected_motorpool_count,
+    projected_motorpool_counts,
+    select_capped,
+)
 from game.theater.controlpoint import ControlPoint
 from game.theater.presetlocation import PresetLocation
 from game.theater.theatergroundobject import MotorpoolGroundObject
@@ -92,7 +97,54 @@ def test_select_capped_uses_stable_allocation_behavior() -> None:
     expected = {alpha: 1, bravo: 1}
 
     for order in permutations(((charlie, 1), (alpha, 1), (bravo, 1))):
-        assert _select_capped(dict(order), 2) == expected
+        assert select_capped(dict(order), 2) == expected
+
+
+def test_changing_one_type_count_keeps_other_type_placements_stable() -> None:
+    """Dealing each type on its own slot counter means growing one type does
+    not move another type's units between motorpools."""
+    abrams = _gut()
+    bradley = next(GroundUnitType.for_dcs_type(Armor.M_2_Bradley))
+    first, second, cp = _two_motorpools({abrams: 2, bradley: 1})
+    game = _game([cp], cap=10)
+    populator = MotorpoolPopulator(cast("Game", game))
+    populator.populate()
+
+    def bradleys() -> dict[Any, tuple[MotorpoolGroundObject, Any]]:
+        return {
+            tgo.motorpool_projection_keys[unit.id]: (tgo, unit)
+            for tgo in (first, second)
+            for group in tgo.groups
+            for unit in group.units
+            if tgo.motorpool_unit_types[group.id] is bradley
+        }
+
+    before = bradleys()
+    assert len(before) == 1
+
+    cp.base.armor = {abrams: 3, bradley: 1}
+    populator.populate()
+
+    after = bradleys()
+    assert set(after) == set(before)
+    for key, (tgo, unit) in before.items():
+        assert after[key][0] is tgo
+        assert after[key][1] is unit
+
+
+def test_generated_group_placement_matches_projected_counts() -> None:
+    abrams = _gut()
+    bradley = next(GroundUnitType.for_dcs_type(Armor.M_2_Bradley))
+    first, second, cp = _two_motorpools({abrams: 7, bradley: 5})
+    cap = 8
+
+    MotorpoolPopulator(cast("Game", _game([cp], cap=cap))).populate()
+
+    counts = projected_motorpool_counts([first, second], cap)
+    assert len(_units(first)) == counts[first.id]
+    assert len(_units(second)) == counts[second.id]
+    assert len(_units(first)) == projected_motorpool_count(first, cap)
+    assert len(_units(second)) == projected_motorpool_count(second, cap)
 
 
 def test_motorpool_unit_ids_share_campaign_allocator_with_other_tgos() -> None:

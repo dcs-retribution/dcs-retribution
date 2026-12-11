@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 from collections import defaultdict
-from typing import Callable, Dict, Type
+from typing import Callable, Dict, Optional, Type
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QGroupBox,
     QHBoxLayout,
     QLabel,
+    QMessageBox,
     QPushButton,
     QScrollArea,
     QSizePolicy,
@@ -285,6 +286,7 @@ class NewUnitTransferDialog(QDialog):
         parent=None,
     ) -> None:
         super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.origin = origin
         self.setWindowTitle(f"New unit transfer from {origin.name}")
 
@@ -309,10 +311,25 @@ class NewUnitTransferDialog(QDialog):
         self.submit_button.setDisabled(True)
         layout.addWidget(self.submit_button)
 
+        #: Set when the transfer model rejected the last submit, so that
+        #: :meth:`on_submit` can keep the dialog open instead of silently
+        #: closing as if the order had been created.
+        self.submit_error: Optional[str] = None
+        game_model.transfer_model.authorization_failed.connect(
+            self.on_authorization_failed
+        )
+
+    def on_authorization_failed(self, message: str) -> None:
+        self.submit_error = message
+        QMessageBox.warning(
+            self, "Transfer rejected", message, QMessageBox.StandardButton.Ok
+        )
+
     def on_submit(self) -> None:
         destination = self.dest_panel.current
         if destination is None:
             return
+        self.submit_error = None
         submit_transfer(
             self.game_model,
             self.origin,
@@ -321,6 +338,10 @@ class NewUnitTransferDialog(QDialog):
             self.game_model.sim_controller.current_time_in_sim,
             request_airlift=self.dest_panel.request_airlift,
         )
+        if self.submit_error is not None:
+            # The transfer model rejected the order; the reason is already on
+            # screen. Keep the dialog open so the operator can adjust it.
+            return
         self.close()
 
     def on_transfer_quantity_changed(self) -> None:

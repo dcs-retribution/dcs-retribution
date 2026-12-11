@@ -212,16 +212,16 @@ def test_motorpool_strike_proposes_strike_plus_escorts() -> None:
 def test_motorpool_attack_effect_removes_target() -> None:
     tgo = _motorpool_target(4)
     other = _motorpool_target(4)
-    state = SimpleNamespace(motorpool_targets=[tgo, other])
+    state = SimpleNamespace(motorpool_targets={tgo: 4, other: 4})
     task = PlanMotorpoolAttack(tgo, FlightType.BAI)
     task.package = None  # super().apply_effects is a no-op with no package
     task.apply_effects(state)  # type: ignore[arg-type]
-    assert state.motorpool_targets == [other]
+    assert state.motorpool_targets == {other: 4}
 
 
 def test_motorpool_attack_precondition_fails_when_not_listed() -> None:
     tgo = _motorpool_target(4)
-    state = SimpleNamespace(motorpool_targets=[])
+    state = SimpleNamespace(motorpool_targets={})
     task = PlanMotorpoolAttack(tgo, FlightType.BAI)
     # Target absent: short-circuits before the heavy fulfillment path.
     assert task.preconditions_met(state) is False  # type: ignore[arg-type]
@@ -229,7 +229,7 @@ def test_motorpool_attack_precondition_fails_when_not_listed() -> None:
 
 def test_motorpool_attack_precondition_fails_when_reserve_is_empty() -> None:
     tgo = _motorpool_target(0)
-    state = SimpleNamespace(motorpool_targets=[tgo])
+    state = SimpleNamespace(motorpool_targets={tgo: 0})
     task = PlanMotorpoolAttack(tgo, FlightType.BAI)
     assert task.preconditions_met(state) is False  # type: ignore[arg-type]
 
@@ -239,7 +239,7 @@ def test_motorpool_attack_precondition_fails_when_reserve_is_empty() -> None:
 
 def test_attack_motorpools_yields_bai_then_strike_per_motorpool() -> None:
     tgo = _motorpool_target(4)
-    state = SimpleNamespace(motorpool_targets=[tgo])
+    state = SimpleNamespace(motorpool_targets={tgo: 4})
     methods = list(AttackMotorpools().each_valid_method(state))  # type: ignore[arg-type]
     assert len(methods) == 2
     bai = methods[0][0]

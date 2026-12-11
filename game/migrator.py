@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import typing
 from datetime import timedelta
 from itertools import chain
@@ -209,53 +210,129 @@ class Migrator:
                     try_set_attr(sdef, "radio_presets", {})
 
     def _update_transfers(self) -> None:
-        # Track transfers across all coalitions to detect the same object in
-        # more than one coalition's containers.
-        global_seen: set[int] = set()
+        # Transfers are owned by the coalition whose collections hold them.
+        # Old or corrupted saves can hold the same transfer in both
+        # coalitions, or carry an owner that conflicts with its container;
+        # repair both instead of failing to load.
+        claimed: set[int] = set()
         for coalition in self.game.coalitions:
-            self._normalize_transfers_for_coalition(coalition, global_seen)
+            self._strip_transfers_held_by_other_coalitions(coalition, claimed)
+            self._repair_transfer_owners(coalition)
+            for transfer in self._reachable_transfers(coalition):
+                claimed.add(id(transfer))
 
-    def _normalize_transfers_for_coalition(
-        self, coalition: Any, global_seen: set[int]
-    ) -> None:
-        """Normalize transfer player ownership for a coalition's transfers.
+    @staticmethod
+    def _reachable_transfers(coalition: Any) -> list[Any]:
+        """Every transfer reachable from the coalition, deduplicated by identity.
 
-        Traverses the pending list plus convoy/cargo aliases, deduplicating
-        transfer objects by identity. Missing and legacy-boolean owners are set
-        from the containing coalition. An existing enum owner that conflicts
-        with its sole container, or the same transfer reachable from more than
-        one coalition, fails with a diagnostic.
+        The same object can be referenced by the pending list and by a
+        transport that is carrying it this turn.
         """
         transfers = coalition.transfers
         aliased = chain.from_iterable(c.transfers for c in transfers.convoys)
         shipped = chain.from_iterable(c.transfers for c in transfers.cargo_ships)
         seen: set[int] = set()
-        all_transfers: list[Any] = []
+        reachable: list[Any] = []
         for transfer in chain(transfers.pending_transfers, aliased, shipped):
             if id(transfer) not in seen:
                 seen.add(id(transfer))
-                all_transfers.append(transfer)
+                reachable.append(transfer)
+        return reachable
 
-        for transfer in all_transfers:
-            if id(transfer) in global_seen:
-                raise RuntimeError(
-                    f"Transfer {transfer} is reachable from more than one coalition"
+    def _strip_transfers_held_by_other_coalitions(
+        self, coalition: Any, claimed: set[int]
+    ) -> None:
+        """Remove references to transfers already owned by an earlier coalition.
+
+        The first coalition that holds a transfer keeps it; every reference in
+        this coalition's pending list and transport collections is dropped so
+        the transfer cannot be processed (or duplicated) by both sides.
+        """
+        transfers = coalition.transfers
+        stripped: list[Any] = []
+
+        duplicates = [t for t in transfers.pending_transfers if id(t) in claimed]
+        for transfer in duplicates:
+            logging.info(
+                f"Transfer {transfer} is also held by another coalition; "
+                f"removing the duplicate from the {coalition.player} "
+                "coalition's pending transfers."
+            )
+        stripped.extend(duplicates)
+        transfers.pending_transfers = [
+            t for t in transfers.pending_transfers if id(t) not in claimed
+        ]
+
+        for transport in chain(transfers.convoys, transfers.cargo_ships):
+            riders = [t for t in transport.transfers if id(t) in claimed]
+            if not riders:
+                continue
+            for transfer in riders:
+                logging.info(
+                    f"Transfer {transfer} is also held by another coalition; "
+                    f"removing it from {transport.description()}."
                 )
-            global_seen.add(id(transfer))
+            stripped.extend(riders)
+            transport.transfers = [
+                t for t in transport.transfers if id(t) not in claimed
+            ]
 
-        for transfer in all_transfers:
-            self._normalize_single_transfer_player(transfer, coalition)
+        # A stripped transfer must not keep pointing at a transport it is no
+        # longer riding. Only convoys and cargo ships track their riders in a
+        # transfers list, so a pointer at one of this coalition's transports is
+        # stale once the transfer is stripped. Any other transport pointer is
+        # left alone: an Airlift (the kept copy of a duplicated transfer may be
+        # mid-airlift) has no transfers list to inspect, and another
+        # coalition's transport may still validly carry the kept copy.
+        own_transports = list(chain(transfers.convoys, transfers.cargo_ships))
+        for transfer in stripped:
+            transport = transfer.transport
+            if transport is None:
+                continue
+            if not any(transport is t for t in own_transports):
+                continue
+            carrier = self._transport_still_carrying(transfer)
+            if carrier is None:
+                logging.info(
+                    f"Transfer {transfer} no longer has a transport after "
+                    "removing its duplicate; the owning coalition will replan it."
+                )
+                transfer.transport = None
+            elif carrier is not transport:
+                logging.info(
+                    f"Transfer {transfer} is still carried by "
+                    f"{carrier.description()}; restoring its transport."
+                )
+                transfer.transport = carrier
+
+    def _transport_still_carrying(self, transfer: Any) -> Any:
+        """The convoy or cargo ship of any coalition still carrying transfer."""
+        for coalition in self.game.coalitions:
+            for transport in chain(
+                coalition.transfers.convoys, coalition.transfers.cargo_ships
+            ):
+                if any(t is transfer for t in transport.transfers):
+                    return transport
+        return None
 
     @staticmethod
-    def _normalize_single_transfer_player(transfer: Any, coalition: Any) -> None:
-        owner = getattr(transfer, "player", None)
-        if owner is None or isinstance(owner, bool):
-            transfer.player = coalition.player
-        elif owner != coalition.player:
-            raise RuntimeError(
-                f"Transfer {transfer} has owner {owner} but is in the "
-                f"{coalition.player} coalition"
-            )
+    def _repair_transfer_owners(coalition: Any) -> None:
+        """Backfill missing or legacy owners and repair conflicting ones.
+
+        The coalition that holds the transfer wins: a transfer whose persisted
+        owner disagrees with the collections holding it is reassigned to this
+        coalition so loading proceeds instead of failing.
+        """
+        for transfer in Migrator._reachable_transfers(coalition):
+            owner = getattr(transfer, "player", None)
+            if owner is None or isinstance(owner, bool):
+                transfer.player = coalition.player
+            elif owner != coalition.player:
+                logging.info(
+                    f"Transfer {transfer} has owner {owner} but is held by the "
+                    f"{coalition.player} coalition; repairing its owner."
+                )
+                transfer.player = coalition.player
 
     @typing.no_type_check
     def _update_factions(self) -> None:

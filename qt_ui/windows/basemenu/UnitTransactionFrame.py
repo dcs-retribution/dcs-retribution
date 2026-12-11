@@ -119,9 +119,6 @@ class UnitTransactionFrame(QFrame, Generic[TransactionItemType]):
         self.purchase_groups: dict[
             TransactionItemType, PurchaseGroup[TransactionItemType]
         ] = {}
-        self.game_model.transfer_model.inventory_changed.connect(
-            self.post_transaction_update
-        )
         self.update_available_budget()
 
     def current_quantity_of(self, item: TransactionItemType) -> int:

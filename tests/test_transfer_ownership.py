@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime
 from types import SimpleNamespace
 from typing import Any, cast
-from unittest.mock import MagicMock
 
 import pytest
 from game.migrator import Migrator
@@ -94,14 +94,16 @@ def test_transfer_player_is_required_constructor_argument() -> None:
         TransferOrder(origin, destination, {})  # type: ignore[call-arg]
 
 
-def test_new_transfer_invariant_checks_player_match() -> None:
-    """PendingTransfers.new_transfer asserts transfer.player == self.player."""
+def test_new_transfer_rejects_owner_mismatch_with_value_error() -> None:
+    """PendingTransfers.new_transfer raises an unconditional ValueError when
+    transfer.player does not match the collection's player (not an assert,
+    which optimized Python would strip)."""
     pending = _make_pending(Player.BLUE)
     origin = _cp("Alpha", captured=Player.BLUE)
     destination = _cp("Bravo", captured=Player.BLUE)
     transfer = TransferOrder(origin, destination, {}, player=Player.RED)
 
-    with pytest.raises(AssertionError):
+    with pytest.raises(ValueError):
         pending.new_transfer(transfer, datetime.now(), GameUpdateEvents())
 
 
@@ -222,17 +224,28 @@ def test_transfer_migration_backfills_missing_owner() -> None:
     assert transfer.player is Player.RED
 
 
-def test_transfer_migration_rejects_conflicting_collections() -> None:
-    """Same transfer reachable from both coalitions fails with diagnostic."""
+def test_transfer_migration_repairs_duplicate_across_coalitions(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The first coalition keeps a transfer reachable from both coalitions; the
+    other coalition's pending and transport references are removed, the repair
+    is logged, and loading proceeds with consistent transport state."""
     blue_transfers = _make_pending(Player.BLUE)
     red_transfers = _make_pending(Player.RED)
     origin = _cp("Alpha", captured=Player.BLUE)
     destination = _cp("Bravo", captured=Player.BLUE)
     transfer = _legacy_transfer(origin, destination, Player.BLUE)
 
-    # The same transfer object is in both coalitions' pending lists.
     blue_transfers.pending_transfers.append(transfer)
     red_transfers.pending_transfers.append(transfer)
+    # The duplicate is also riding in a red convoy.
+    fake_convoy = SimpleNamespace(
+        transfers=[transfer],
+        description=lambda: "In a convoy from Alpha to Bravo",
+    )
+    red_transfers.convoys.transports = cast(Any, {origin: {destination: fake_convoy}})
+    red_transfers.cargo_ships.transports = {}
+    transfer.transport = cast(Any, fake_convoy)
 
     blue_coalition = SimpleNamespace(player=Player.BLUE, transfers=blue_transfers)
     red_coalition = SimpleNamespace(player=Player.RED, transfers=red_transfers)
@@ -240,12 +253,120 @@ def test_transfer_migration_rejects_conflicting_collections() -> None:
     migrator = Migrator.__new__(Migrator)
     migrator.game = SimpleNamespace(coalitions=[blue_coalition, red_coalition])  # type: ignore[assignment]
 
-    with pytest.raises(RuntimeError):
+    with caplog.at_level(logging.INFO):
         migrator._update_transfers()
 
+    # The first coalition keeps the transfer, with its original owner.
+    assert blue_transfers.pending_transfers == [transfer]
+    assert transfer.player is Player.BLUE
+    # The second coalition's references are gone from pending and transports.
+    assert red_transfers.pending_transfers == []
+    assert fake_convoy.transfers == []
+    # The stripped transfer no longer rides the second coalition's transport.
+    assert transfer.transport is None
+    assert "also held by another coalition" in caplog.text
 
-def test_transfer_migration_rejects_conflicting_owner() -> None:
-    """Enum owner conflict with sole container fails with diagnostic."""
+
+def test_transfer_migration_preserves_kept_mid_airlift_copy(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A duplicated transfer whose kept copy is mid-airlift keeps its Airlift.
+
+    An Airlift tracks its single transfer via .transfer, not a .transfers
+    list; the repair must neither inspect it (which raised AttributeError)
+    nor clear the kept copy's valid transport.
+    """
+    blue_transfers = _make_pending(Player.BLUE)
+    red_transfers = _make_pending(Player.RED)
+    origin = _cp("Alpha", captured=Player.BLUE)
+    destination = _cp("Bravo", captured=Player.BLUE)
+    transfer = _legacy_transfer(origin, destination, Player.BLUE)
+
+    airlift = SimpleNamespace(description=lambda: "Being airlifted from Alpha to Bravo")
+    transfer.transport = cast(Any, airlift)
+
+    blue_transfers.pending_transfers.append(transfer)
+    red_transfers.pending_transfers.append(transfer)
+    # The second coalition also holds the transfer in a convoy.
+    fake_convoy = SimpleNamespace(
+        transfers=[transfer],
+        description=lambda: "In a convoy from Alpha to Bravo",
+    )
+    red_transfers.convoys.transports = cast(Any, {origin: {destination: fake_convoy}})
+    red_transfers.cargo_ships.transports = {}
+
+    blue_coalition = SimpleNamespace(player=Player.BLUE, transfers=blue_transfers)
+    red_coalition = SimpleNamespace(player=Player.RED, transfers=red_transfers)
+
+    migrator = Migrator.__new__(Migrator)
+    migrator.game = SimpleNamespace(coalitions=[blue_coalition, red_coalition])  # type: ignore[assignment]
+
+    with caplog.at_level(logging.INFO):
+        migrator._update_transfers()
+
+    assert blue_transfers.pending_transfers == [transfer]
+    assert transfer.player is Player.BLUE
+    assert red_transfers.pending_transfers == []
+    assert fake_convoy.transfers == []
+    # The kept copy's valid mid-airlift transport is untouched.
+    assert transfer.transport is airlift
+    assert "also held by another coalition" in caplog.text
+
+
+def test_transfer_migration_restores_kept_copy_convoy_transport(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """When the kept copy of a duplicated transfer rides its own coalition's
+    convoy, the repair re-points the transport pointer to that convoy instead
+    of leaving it cleared after stripping the second coalition's convoy."""
+    blue_transfers = _make_pending(Player.BLUE)
+    red_transfers = _make_pending(Player.RED)
+    origin = _cp("Alpha", captured=Player.BLUE)
+    destination = _cp("Bravo", captured=Player.BLUE)
+    transfer = _legacy_transfer(origin, destination, Player.BLUE)
+
+    blue_convoy = SimpleNamespace(
+        transfers=[transfer],
+        description=lambda: "In a blue convoy from Alpha to Bravo",
+    )
+    red_convoy = SimpleNamespace(
+        transfers=[transfer],
+        description=lambda: "In a red convoy from Alpha to Bravo",
+    )
+    # The stale pointer names the second coalition's convoy.
+    transfer.transport = cast(Any, red_convoy)
+
+    blue_transfers.pending_transfers.append(transfer)
+    blue_transfers.convoys.transports = cast(Any, {origin: {destination: blue_convoy}})
+    blue_transfers.cargo_ships.transports = {}
+    red_transfers.pending_transfers.append(transfer)
+    red_transfers.convoys.transports = cast(Any, {origin: {destination: red_convoy}})
+    red_transfers.cargo_ships.transports = {}
+
+    blue_coalition = SimpleNamespace(player=Player.BLUE, transfers=blue_transfers)
+    red_coalition = SimpleNamespace(player=Player.RED, transfers=red_transfers)
+
+    migrator = Migrator.__new__(Migrator)
+    migrator.game = SimpleNamespace(coalitions=[blue_coalition, red_coalition])  # type: ignore[assignment]
+
+    with caplog.at_level(logging.INFO):
+        migrator._update_transfers()
+
+    assert blue_transfers.pending_transfers == [transfer]
+    assert red_transfers.pending_transfers == []
+    assert blue_convoy.transfers == [transfer]
+    assert red_convoy.transfers == []
+    # The kept copy rides its own coalition's convoy again.
+    assert transfer.transport is blue_convoy
+    assert "also held by another coalition" in caplog.text
+    assert "restoring its transport" in caplog.text
+
+
+def test_transfer_migration_repairs_conflicting_owner(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The containing coalition wins over the persisted owner; the repair is
+    logged and loading proceeds."""
     blue_transfers = _make_pending(Player.BLUE)
     origin = _cp("Alpha", captured=Player.BLUE)
     destination = _cp("Bravo", captured=Player.BLUE)
@@ -261,8 +382,11 @@ def test_transfer_migration_rejects_conflicting_owner() -> None:
     migrator = Migrator.__new__(Migrator)
     migrator.game = SimpleNamespace(coalitions=[coalition])  # type: ignore[assignment]
 
-    with pytest.raises(RuntimeError):
+    with caplog.at_level(logging.INFO):
         migrator._update_transfers()
+
+    assert transfer.player is Player.BLUE
+    assert "repairing its owner" in caplog.text
 
 
 # ---------------------------------------------------------------------------

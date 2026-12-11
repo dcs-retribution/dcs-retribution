@@ -129,10 +129,10 @@ class GameUpdateEvents:
     def update_motorpools_at(self, *control_points: ControlPoint) -> GameUpdateEvents:
         """Adds every authored motorpool TGO at the given control points.
 
-        Event serialization reconciles the affected control points immediately
-        before building TGO payloads. Because :attr:`updated_tgos` is a set, a
-        motorpool refreshed by multiple operations in one batch is deduplicated
-        to a single refresh.
+        Reconciliation happens on the game thread before these updates are
+        published; serialization only reads the resulting state. Because
+        :attr:`updated_tgos` is a set, repeated marks in one batch are
+        deduplicated.
         """
         from game.theater.theatergroundobject import MotorpoolGroundObject
 

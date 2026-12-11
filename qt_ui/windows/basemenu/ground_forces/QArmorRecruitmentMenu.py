@@ -21,6 +21,13 @@ class QArmorRecruitmentMenu(UnitTransactionFrame[GroundUnitType]):
                 game_model.transfer_model.inventory_changed.emit,
             ),
         )
+        # Ground-unit frames are the only transaction frames that react to
+        # inventory changes: ground purchases and transfers do not affect
+        # aircraft transaction frames, and a simulation tick must not reset
+        # their displayed state.
+        self.game_model.transfer_model.inventory_changed.connect(
+            self.post_transaction_update
+        )
         self.cp = cp
         self.game_model = game_model
         self.purchase_groups = {}

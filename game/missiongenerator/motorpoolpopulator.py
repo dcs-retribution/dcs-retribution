@@ -50,11 +50,6 @@ def select_capped(
     return {ut: n for ut, n in floors.items() if n > 0}
 
 
-# Private alias retained for the reviewed test contract
-# (test_select_capped_uses_stable_allocation_behavior imports this name).
-_select_capped = select_capped
-
-
 def motorpools_at(control_point: ControlPoint) -> list[MotorpoolGroundObject]:
     """The control point's motorpool TGOs, in authored ground-object order."""
     return [
@@ -72,7 +67,6 @@ class _DesiredUnit:
     key: ProjectionKey
     tgo: MotorpoolGroundObject
     unit_type: GroundUnitType
-    grid_index: int
 
 
 def _projected_motorpool_units(
@@ -82,15 +76,13 @@ def _projected_motorpool_units(
         return []
     reserve = reserve_armor_for(motorpools[0].control_point)
     selected = select_capped(reserve, cap)
-    expanded = [
-        unit_type
-        for unit_type in sorted(selected, key=lambda item: item.variant_id)
-        for _ in range(selected[unit_type])
-    ]
-    return [
-        (motorpools[slot % len(motorpools)], unit_type)
-        for slot, unit_type in enumerate(expanded)
-    ]
+    projected: list[tuple[MotorpoolGroundObject, GroundUnitType]] = []
+    # Deal each unit type on its own slot counter so a change in one type's
+    # count never shifts another type's placements between motorpools.
+    for unit_type in sorted(selected, key=lambda item: item.variant_id):
+        for slot in range(selected[unit_type]):
+            projected.append((motorpools[slot % len(motorpools)], unit_type))
+    return projected
 
 
 def projected_motorpool_counts(
@@ -134,7 +126,6 @@ class MotorpoolPopulator:
         self, motorpools: list[MotorpoolGroundObject], cap: int
     ) -> list[_DesiredUnit]:
         ordinals: defaultdict[tuple[UUID, str], int] = defaultdict(int)
-        grid_indices: defaultdict[UUID, int] = defaultdict(int)
         desired: list[_DesiredUnit] = []
         for tgo, unit_type in _projected_motorpool_units(motorpools, cap):
             slice_key = (tgo.id, unit_type.variant_id)
@@ -144,11 +135,9 @@ class MotorpoolPopulator:
                     (tgo.id, unit_type.variant_id, ordinal),
                     tgo,
                     unit_type,
-                    grid_indices[tgo.id],
                 )
             )
             ordinals[slice_key] += 1
-            grid_indices[tgo.id] += 1
         return desired
 
     @staticmethod

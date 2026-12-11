@@ -100,10 +100,9 @@ class GroundUnitOrders:
             self.create_transfer(
                 coalition, ground_unit_source, units_needing_transfer, now, events
             )
-        # Refresh motorpool projections for any CP whose reserve changed.
-        events.update_motorpools_at(self.destination)
-        if ground_unit_source is not None and ground_unit_source != self.destination:
-            events.update_motorpools_at(ground_unit_source)
+        # End-of-turn reserve changes are reconciled and published by the
+        # following pass_turn -> initialize_turn refresh, after every control
+        # point has finished processing its orders.
 
     def create_transfer(
         self,

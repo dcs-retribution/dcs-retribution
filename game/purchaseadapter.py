@@ -181,7 +181,10 @@ class GroundUnitPurchaseAdapter(PurchaseAdapter[GroundUnitType]):
         from game.server import EventStream
         from game.sim import GameUpdateEvents
 
-        events = GameUpdateEvents().update_motorpools_at(self.control_point)
+        # Serialization no longer reconciles motorpools, so the purchase order
+        # refresh reconciles on the game thread before publishing.
+        events = GameUpdateEvents()
+        self.game.refresh_motorpools(self.control_point, events=events)
         EventStream.put_nowait(events)
         if self.inventory_changed is not None:
             self.inventory_changed()

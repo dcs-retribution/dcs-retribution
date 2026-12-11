@@ -48,11 +48,6 @@ function InventorySection(props: { label: string; inventory: string }) {
 
 export function TgoTooltipContent(props: { tgo: TgoModel }) {
   const reserve = formatInventory(props.tgo.reserve_units ?? []);
-  const expected = formatAggregateInventory(props.tgo.expected_inventory ?? []);
-  const unrendered = formatAggregateInventory(
-    props.tgo.unrendered_reserve ?? [],
-  );
-  const transit = formatAggregateInventory(props.tgo.in_transit_units ?? []);
   const units = props.tgo.units;
 
   return (
@@ -62,9 +57,32 @@ export function TgoTooltipContent(props: { tgo: TgoModel }) {
       {props.tgo.category === "motorpool" ? (
         <>
           <InventorySection label="Motorpool reserve" inventory={reserve} />
-          <InventorySection label="Expected next turn" inventory={expected} />
-          <InventorySection label="Unrendered reserve" inventory={unrendered} />
-          <InventorySection label="In transit" inventory={transit} />
+          {/* Hidden enemy inventories arrive as null; omit those sections
+           * entirely rather than showing an empty list. */}
+          {props.tgo.expected_inventory != null && (
+            <InventorySection
+              label="Expected next turn"
+              inventory={formatAggregateInventory(props.tgo.expected_inventory)}
+            />
+          )}
+          {props.tgo.unrendered_reserve != null && (
+            <InventorySection
+              label="Unrendered reserve"
+              inventory={formatAggregateInventory(props.tgo.unrendered_reserve)}
+            />
+          )}
+          {props.tgo.in_transit_units != null && (
+            <InventorySection
+              label="In transit"
+              inventory={formatAggregateInventory(props.tgo.in_transit_units)}
+            />
+          )}
+          {props.tgo.inbound_units != null && (
+            <InventorySection
+              label="Inbound"
+              inventory={formatAggregateInventory(props.tgo.inbound_units)}
+            />
+          )}
         </>
       ) : (
         <SplitLines items={units} />
