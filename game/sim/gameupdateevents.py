@@ -42,6 +42,7 @@ class GameUpdateEvents:
     reset_on_map_center: LatLng | None = None
     game_unloaded: bool = False
     new_turn: bool = False
+    refresh_game_state: bool = False
     shutting_down: bool = False
 
     @property

@@ -511,6 +511,7 @@ class QSettingsWidget(QtWidgets.QWizardPage, SettingsContainer):
 
         if self.game:
             events = GameUpdateEvents()
+            events.refresh_game_state = True
             self.game.compute_unculled_zones(events)
             EventStream.put_nowait(events)
             GameUpdateSignal.get_instance().updateGame(self.game)
@@ -548,6 +549,15 @@ class QSettingsWidget(QtWidgets.QWizardPage, SettingsContainer):
 
         self.updating_ui = False
 
+    def _publish_settings_loaded(self) -> None:
+        if self.game is None:
+            return
+        events = GameUpdateEvents()
+        events.refresh_game_state = True
+        self.game.compute_unculled_zones(events)
+        EventStream.put_nowait(events)
+        GameUpdateSignal.get_instance().updateGame(self.game)
+
     def load_settings(self):
         sd = settings_dir()
         fd = QFileDialog(caption="Load Settings", directory=str(sd), filter="*.zip")
@@ -561,6 +571,7 @@ class QSettingsWidget(QtWidgets.QWizardPage, SettingsContainer):
                 )
                 self.settings.__setstate__(settings)
                 self.update_from_settings()
+                self._publish_settings_loaded()
 
     def save_settings(self):
         sd = settings_dir()
@@ -593,6 +604,8 @@ class QSettingsWidget(QtWidgets.QWizardPage, SettingsContainer):
                         object_hook=self.settings.obj_hook,
                     )
                     self.settings.__setstate__(settings_data)
+                    self.update_from_settings()
+                    self._publish_settings_loaded()
         else:
             if self.settings is None:
                 default_settings = Settings()
@@ -610,3 +623,5 @@ class QSettingsWidget(QtWidgets.QWizardPage, SettingsContainer):
                     zipfile.ZIP_DEFLATED,
                 )
             self.settings.__setstate__(default_settings.__dict__)
+            self.update_from_settings()
+            self._publish_settings_loaded()

@@ -46,6 +46,7 @@ class GameUpdateEventsJs(BaseModel):
     reset_on_map_center: LeafletPoint | None
     game_unloaded: bool
     new_turn: bool
+    refresh_game_state: bool
 
     @classmethod
     def from_events(
@@ -77,7 +78,8 @@ class GameUpdateEventsJs(BaseModel):
                 player: ThreatZonesJs.for_player_in_game(player, game)
                 for player, _ in events.threat_zones_updated.items()
             }
-            updated_unculled_zones = UnculledZoneJs.from_game(game)
+            if events.refresh_game_state or events.unculled_zones_updated:
+                updated_unculled_zones = UnculledZoneJs.from_game(game)
             for node in events.updated_iads:
                 updated_iads.extend(
                     IadsConnectionJs.connections_for_node_in_game(node, game)
@@ -134,4 +136,5 @@ class GameUpdateEventsJs(BaseModel):
             reset_on_map_center=events.reset_on_map_center,
             game_unloaded=events.game_unloaded,
             new_turn=events.new_turn,
+            refresh_game_state=events.refresh_game_state,
         )

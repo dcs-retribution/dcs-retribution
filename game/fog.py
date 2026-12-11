@@ -82,19 +82,33 @@ def control_point_site_id(control_point: ControlPoint) -> UUID | None:
     return None
 
 
+def fob_site_id(control_point: ControlPoint) -> UUID | None:
+    """Return a FOB's structure TGO id, if its site structure is present."""
+    for ground_object in getattr(control_point, "ground_objects", ()):
+        if ground_object.is_fob_structure:
+            return ground_object.id
+    return None
+
+
 def player_visible_control_point(game: Game, control_point: ControlPoint) -> bool:
     """True when the player-facing views may show this control point.
 
-    Fixed bases are public geography and stay visible with fog enabled. A
-    mobile enemy control point (a naval group) is an enemy force location
-    that moves, so it is hidden until reported.
+    Fixed public bases and friendly locations remain visible. Enemy FOBs and
+    naval groups are hidden until their associated site is reported.
     """
     if not fog_enabled(game):
         return True
-    if control_point.captured.is_blue or not control_point.moveable:
+    if control_point.captured.is_blue:
         return True
-    site_id = control_point_site_id(control_point)
-    return site_id is not None and site_known(game, site_id)
+    is_fob = getattr(control_point, "is_fob", False) is True
+    if is_fob or control_point.moveable:
+        site_id = (
+            fob_site_id(control_point)
+            if is_fob
+            else control_point_site_id(control_point)
+        )
+        return site_id is not None and site_known(game, site_id)
+    return True
 
 
 def mission_target_site_id(target: MissionTarget) -> UUID | None:
@@ -105,6 +119,8 @@ def mission_target_site_id(target: MissionTarget) -> UUID | None:
     if isinstance(target, TheaterGroundObject):
         return target.id
     if isinstance(target, ControlPoint):
+        if getattr(target, "is_fob", False) is True:
+            return fob_site_id(target)
         return control_point_site_id(target)
     return None
 
