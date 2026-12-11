@@ -2,8 +2,7 @@ name: Weekly dev prerelease
 
 # Weekly prerelease of the dev branch.
 #
-# How it decides what to do (scripts/dev_prerelease.py is the authoritative
-# logic):
+# scripts/dev_prerelease.py is the authoritative selection logic:
 # * The newest release on the run commit's history is the change baseline
 #   (drafts and off-branch releases never are). If it already sits at the run
 #   commit, everything below the preflight is skipped.
@@ -14,18 +13,15 @@ name: Weekly dev prerelease
 # * N continues the published v<version>-devN series newer than that full
 #   release and restarts at 1 for a new version; it never derives from the
 #   run number.
-# * The release is created as a draft, the tested Windows zip is attached,
-#   and only then is the draft published. Before publishing, the selection is
-#   re-run against the preflight's baseline SHA/tag and full-release baseline;
-#   an intervening published release fails the run (nothing is overwritten)
-#   even when the candidate tag is unchanged. A release that already sits at
-#   the run commit is the one accepted outcome: the run skips as already up
-#   to date. Tag collisions and races fail the run; tags are never moved or
-#   deleted. Publishing a draft adopts an existing tag instead of creating
-#   one at the pinned commit (and then ignores the commitish), so the remote
-#   is checked for the tag's absence one last time immediately before
-#   publishing; presence or a failed check fails closed and leaves the
-#   draft. A stalled draft is for maintainer recovery, not automatic cleanup.
+# * Everything fails closed: a failed or malformed releases API collection,
+#   a version-gate violation or a tag conflict (the bare v<version> tag of
+#   the current version, or anything already using the candidate tag) fails
+#   the run and publishes nothing; tags are never moved or overwritten.
+# * One `gh release create` call attaches the tested Windows zip as
+#   dcs-retribution.<tag>.zip, targets the run commit and uses notes from
+#   changelog.md's top section. The CLI stages the asset before publishing;
+#   a failed upload can leave a draft for manual recovery. There is no
+#   pre-publish recheck or remote tag assertion.
 #
 # The tag is created by the GITHUB_TOKEN at publish time, which does not
 # retrigger the tag-push release workflow, and only the publish job holds
@@ -53,9 +49,9 @@ jobs:
       tag: ${{ steps.decide.outputs.tag }}
       name: ${{ steps.decide.outputs.name }}
       version: ${{ steps.decide.outputs.version }}
+      asset_name: ${{ steps.decide.outputs.asset_name }}
       baseline_tag: ${{ steps.decide.outputs.baseline_tag }}
       baseline_sha: ${{ steps.decide.outputs.baseline_sha }}
-      full_baseline_tag: ${{ steps.decide.outputs.full_baseline_tag }}
     steps:
       - name: Require canonical dev run
         run: |
@@ -79,6 +75,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
+          # Fail closed: without pipefail a failed gh call would hand jq an
+          # empty stream, succeed, and look like "no releases" instead of an
+          # API error.
+          set -euo pipefail
           gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" --paginate \
             | jq -s 'if length == 0 then [] else add end' > releases.json
           echo "Collected $(jq 'length' releases.json) releases."
@@ -91,6 +91,7 @@ jobs:
         env:
           HEAD_SHA: ${{ github.sha }}
         run: |
+          set -euo pipefail
           python3 scripts/dev_prerelease.py decide \
             --head-sha "${HEAD_SHA}" \
             --version-file game/version.py \
@@ -103,18 +104,40 @@ jobs:
             echo "tag=$(jq -r '.tag // ""' decision.json)"
             echo "name=$(jq -r '.name // ""' decision.json)"
             echo "version=$(jq -r '.version // ""' decision.json)"
+            echo "asset_name=$(jq -r '.asset_name // ""' decision.json)"
             echo "baseline_tag=$(jq -r '.baseline_tag // ""' decision.json)"
             echo "baseline_sha=$(jq -r '.baseline_sha // ""' decision.json)"
-            echo "full_baseline_tag=$(jq -r '.full_baseline_tag // ""' decision.json)"
           } >> "${GITHUB_OUTPUT}"
+
+      - name: Validate the changelog release notes
+        if: steps.decide.outputs.action == 'publish'
+        env:
+          HEAD_SHA: ${{ github.sha }}
+          BASELINE_SHA: ${{ steps.decide.outputs.baseline_sha }}
+        run: |
+          set -euo pipefail
+          # Fail fast, before lint/tests/build, when changelog.md's top
+          # section does not match game/version.py or has no notes. The
+          # publish job rebuilds the real notes from the pinned commit.
+          python3 scripts/dev_prerelease.py notes \
+            --changelog changelog.md \
+            --version-file game/version.py \
+            --repo "${GITHUB_REPOSITORY}" \
+            --baseline-sha "${BASELINE_SHA}" \
+            --head-sha "${HEAD_SHA}" \
+            --run-number "${GITHUB_RUN_NUMBER}" \
+            > /dev/null
 
       - name: Summarize skip
         if: steps.decide.outputs.action == 'skip'
+        env:
+          BASELINE_TAG: ${{ steps.decide.outputs.baseline_tag }}
+          BASELINE_SHA: ${{ steps.decide.outputs.baseline_sha }}
         run: |
           {
             echo "## Weekly dev prerelease skipped"
             echo ""
-            echo "The newest release on this commit's history is ${{ steps.decide.outputs.baseline_tag }} and already sits at ${{ steps.decide.outputs.baseline_sha }}, so dev has no new commits to release. Lint, tests, build and publish did not run."
+            echo "The newest release on this commit's history is ${BASELINE_TAG} and already sits at ${BASELINE_SHA}, so dev has no new commits to release. Lint, tests, build and publish did not run."
           } >> "${GITHUB_STEP_SUMMARY}"
 
       - name: Summarize failure
@@ -123,7 +146,7 @@ jobs:
           {
             echo "## Weekly dev prerelease preflight failed"
             echo ""
-            echo "See the failing step's log for the actionable message from scripts/dev_prerelease.py (missing release baseline, game/version.py not bumped past the latest full release, or a tag collision). Nothing was published or overwritten."
+            echo "See the failing step's log for the actionable message from scripts/dev_prerelease.py (failed releases API collection, missing release baseline, game/version.py not bumped past the latest full release, a tag conflict, or invalid changelog release notes). Nothing was published or overwritten."
           } >> "${GITHUB_STEP_SUMMARY}"
 
   lint:
@@ -198,130 +221,58 @@ jobs:
     permissions:
       contents: write
     env:
-      EXPECTED_TAG: ${{ needs.preflight.outputs.tag }}
-      EXPECTED_NAME: ${{ needs.preflight.outputs.name }}
-      EXPECTED_BASELINE_TAG: ${{ needs.preflight.outputs.baseline_tag }}
-      EXPECTED_BASELINE_SHA: ${{ needs.preflight.outputs.baseline_sha }}
-      EXPECTED_FULL_BASELINE_TAG: ${{ needs.preflight.outputs.full_baseline_tag }}
+      TAG: ${{ needs.preflight.outputs.tag }}
+      NAME: ${{ needs.preflight.outputs.name }}
+      ASSET: ${{ needs.preflight.outputs.asset_name }}
       PINNED_SHA: ${{ github.sha }}
+      BASELINE_SHA: ${{ needs.preflight.outputs.baseline_sha }}
     steps:
-      - name: Check out dev history for the pre-publish recheck
+      - name: Check out the pinned commit
         uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 0
-
-      - name: Collect published releases
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" --paginate \
-            | jq -s 'if length == 0 then [] else add end' > releases.json
-          echo "Collected $(jq 'length' releases.json) releases."
-
-      - name: List git tags
-        run: git tag --list --format='%(refname:short)' > git_tags.txt
-
-      - name: Recheck selection before publishing
-        id: recheck
-        run: |
-          # The script compares the recomputed selection to preflight's
-          # baseline SHA/tag and full-release baseline and exits 1 when an
-          # intervening release changed any of them, even if the candidate
-          # tag is unchanged. A release already at the run commit prints a
-          # skip instead, which the steps below treat as already up to date.
-          python3 scripts/dev_prerelease.py recheck \
-            --head-sha "${PINNED_SHA}" \
-            --version-file game/version.py \
-            --releases releases.json \
-            --git-tags git_tags.txt \
-            --expected-tag "${EXPECTED_TAG}" \
-            --expected-baseline-tag "${EXPECTED_BASELINE_TAG}" \
-            --expected-baseline-sha "${EXPECTED_BASELINE_SHA}" \
-            --expected-full-baseline-tag "${EXPECTED_FULL_BASELINE_TAG}" \
-            > recheck.json
-          cat recheck.json
-          action=$(jq -r '.action' recheck.json)
-          {
-            echo "publish=$([ "${action}" = "publish" ] && echo true || echo false)"
-            echo "tag=$(jq -r '.tag // ""' recheck.json)"
-            echo "version=$(jq -r '.version // ""' recheck.json)"
-            echo "baseline_tag=$(jq -r '.baseline_tag // ""' recheck.json)"
-            echo "baseline_sha=$(jq -r '.baseline_sha // ""' recheck.json)"
-            echo "full_baseline_tag=$(jq -r '.full_baseline_tag // ""' recheck.json)"
-          } >> "${GITHUB_OUTPUT}"
-
-      - name: Summarize already-published skip
-        if: steps.recheck.outputs.publish == 'false'
-        run: |
-          {
-            echo "## Weekly dev prerelease already up to date"
-            echo ""
-            echo "The newest release on ${PINNED_SHA}'s history is ${{ steps.recheck.outputs.baseline_tag }}, which already sits at that commit. This run's prerelease was published previously (or nothing new landed); no new release was created."
-          } >> "${GITHUB_STEP_SUMMARY}"
 
       - name: Download the Windows zip built by this run
-        if: steps.recheck.outputs.publish == 'true'
         uses: actions/download-artifact@v4
         with:
           name: dcs-retribution
           path: artifact
 
-      - name: Create the draft prerelease and attach the zip
-        if: steps.recheck.outputs.publish == 'true'
+      - name: Build the release notes
+        env:
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          python3 scripts/dev_prerelease.py notes \
+            --changelog changelog.md \
+            --version-file game/version.py \
+            --repo "${GITHUB_REPOSITORY}" \
+            --baseline-sha "${BASELINE_SHA}" \
+            --head-sha "${HEAD_SHA}" \
+            --run-number "${GITHUB_RUN_NUMBER}" \
+            > release_notes.md
+          cat release_notes.md
+
+      - name: Create the published prerelease with the zip attached
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.recheck.outputs.tag }}
-          BASELINE_SHA: ${{ steps.recheck.outputs.baseline_sha }}
-          FULL_BASELINE_TAG: ${{ steps.recheck.outputs.full_baseline_tag }}
-          IN_APP_VERSION: ${{ needs.preflight.outputs.version }}-${{ github.run_number }}-${{ github.sha }}-preview
         run: |
-          ASSET="dcs-retribution-${TAG}.zip"
-          echo "ASSET=${ASSET}" >> "${GITHUB_ENV}"
-          mv artifact/dcs-retribution.zip "${ASSET}"
-          {
-            echo "Weekly dev prerelease built from the dev branch."
-            echo ""
-            echo "- In-app version: ${IN_APP_VERSION}"
-            echo "- Built from commit: ${PINNED_SHA}"
-            echo "- Latest full release: ${FULL_BASELINE_TAG}"
-            echo "- Changes since the previous release on dev: https://github.com/${GITHUB_REPOSITORY}/compare/${BASELINE_SHA}...${PINNED_SHA}"
-            echo ""
-            echo "Report issues with the in-app version above so they can be matched to this prerelease."
-          } > release_notes.md
-          gh release create "${TAG}" \
+          set -euo pipefail
+          mv "artifact/dcs-retribution.zip" "${ASSET}"
+          # gh stages the asset before publication. On failure, inspect any
+          # remaining draft manually; never move or overwrite its tag.
+          gh release create "${TAG}" "${ASSET}" \
             --repo "${GITHUB_REPOSITORY}" \
             --target "${PINNED_SHA}" \
-            --draft \
             --prerelease \
-            --title "${EXPECTED_NAME}" \
+            --title "${NAME}" \
             --notes-file release_notes.md
-          gh release upload "${TAG}" "${ASSET}" --repo "${GITHUB_REPOSITORY}"
 
-      - name: Verify the draft and publish it
-        if: steps.recheck.outputs.publish == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.recheck.outputs.tag }}
+      - name: Summarize
         run: |
-          has_asset=$(gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" --json assets --jq "any(.assets[]; .name == \"${ASSET}\")")
-          if [ "${has_asset}" != "true" ]; then
-            echo "::error::Draft ${TAG} is missing asset ${ASSET}; the draft is left in place for manual recovery."
-            exit 1
-          fi
-          # Publishing a draft adopts an existing remote tag instead of
-          # creating one at the pinned commit (the commitish is ignored in
-          # that case), and a draft itself never creates its tag. The remote
-          # must still lack refs/tags/$TAG here: presence or an unreachable
-          # remote fails the run and leaves the draft for manual recovery.
-          python3 scripts/dev_prerelease.py assert-tag-absent \
-            --tag "${TAG}" \
-            --remote origin
-          gh release edit "${TAG}" --repo "${GITHUB_REPOSITORY}" --draft=false
-          view=$(gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" --json isDraft,isPrerelease,targetCommitish)
-          echo "${view}"
-          if ! jq -e --arg sha "${PINNED_SHA}" '.isDraft == false and .isPrerelease == true and .targetCommitish == $sha' <<<"${view}" > /dev/null; then
-            echo "::error::Release ${TAG} is not in the expected published state (prerelease pinned to ${PINNED_SHA})."
-            exit 1
-          fi
+          {
+            echo "## Weekly dev prerelease published"
+            echo ""
+            echo "- [${NAME}](https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG}) built from ${PINNED_SHA}, asset ${ASSET}."
+            echo "- Changes since the previous release: https://github.com/${GITHUB_REPOSITORY}/compare/${BASELINE_SHA}...${PINNED_SHA}"
+          } >> "${GITHUB_STEP_SUMMARY}"
