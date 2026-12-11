@@ -15,6 +15,32 @@ stdlib-only Python.
 
 Planned: terrain/beacon updates (wiki *New-terrain-module-checklist*).
 
+## Before you commit or open a PR
+
+Maintainer review time is the bottleneck in this repo: one maintainer does most reviews, and
+PRs wait weeks. Before a commit or `gh pr create`, do the following.
+
+1. **Run the CI checks** and fix any failures: `black .`, `mypy game`, `mypy tests`,
+   `pytest tests`.
+2. **Run an adversarial review in a fresh context.** Don't review your own work in the same
+   context that wrote it. Start a subagent or separate session (in Claude Code:
+   `/code-review high`), give it the diff and [REVIEW.md](REVIEW.md), and tell it to find
+   the concrete inputs or save states that break the change. Fix the confirmed findings and
+   review again until none remain. For a trivial data-only change (one faction, campaign or
+   yaml entry), checking section 4 of REVIEW.md is enough.
+3. **Check save compatibility** if the diff touches anything pickled (`game/` classes, unit
+   variant names, enums, settings) or bumps pydcs. Add migrations as REVIEW.md section 1
+   describes. This is the most common thing that breaks after merge.
+4. **Keep the PR to one task.** Branch from an up-to-date `dev`, with no unrelated commits or
+   files. Split anything much over ~1,000 changed lines into a stack of PRs.
+5. **Write the PR description** with the sections REVIEW.md section 6 asks for: how it was
+   tested in DCS, whether old saves load, the changelog entry, and what the AI review found
+   and what you fixed. If you couldn't test in DCS, say so plainly. Don't imply testing that
+   didn't happen.
+
+When asked to review someone else's PR, use REVIEW.md as well and report findings with the
+failing scenario, most severe first.
+
 ## Repo basics
 
 - Base branch: `dev`. Python venv in `venv/` (`venv/Scripts/python.exe` on Windows).
