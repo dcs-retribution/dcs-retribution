@@ -522,7 +522,7 @@ class Game:
         *control_points: ControlPoint,
         events: GameUpdateEvents,
         replan_opposing_coalition: bool = False,
-    ) -> None:
+    ) -> bool:
         """Reconciles motorpool projections on the game thread and marks the
         affected TGOs for publication.
 
@@ -540,18 +540,23 @@ class Game:
                 motorpools. A replan clears and rebuilds the entire ATO, so the
                 player's ATO is never replanned here; end-of-turn changes must
                 not replan because only part of the theater has processed.
+
+        Returns:
+            True if an opposing coalition's ATO was replanned, so UI models
+            holding that ATO must be reset.
         """
         from game.missiongenerator.motorpoolpopulator import MotorpoolPopulator
         from game.theater.theatergroundobject import MotorpoolGroundObject
 
         points = [cp for cp in control_points if cp.captured is not Player.NEUTRAL]
         if not points:
-            return
+            return False
         MotorpoolPopulator(self).populate_control_points(points)
         events.update_motorpools_at(*points)
         if not replan_opposing_coalition:
-            return
+            return False
 
+        replanned = False
         for point in points:
             opponent = point.captured.opponent
             # Blue is always the player coalition, and a replan rebuilds the
@@ -568,6 +573,8 @@ class Game:
             self.initialize_turn(
                 events, for_red=opponent.is_red, for_blue=opponent.is_blue
             )
+            replanned = True
+        return replanned
 
     def message(self, title: str, text: str = "") -> None:
         self.informations.append(Information(title, text, turn=self.turn))

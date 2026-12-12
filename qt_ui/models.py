@@ -520,12 +520,16 @@ class TransferModel(QAbstractListModel):
         # units change even though its reserve does not. The replan is
         # targeted by Game.refresh_motorpools, which only rebuilds the
         # opposing ATO when it actually targets one of these motorpools.
-        self.game_model.game.refresh_motorpools(
+        replanned = self.game_model.game.refresh_motorpools(
             transfer.origin,
             transfer.destination,
             events=events,
             replan_opposing_coalition=True,
         )
+        if replanned:
+            # The replan cleared and rebuilt red.ato.packages in place, which
+            # AtoModel reads live without a change notification.
+            self.game_model.red_ato_model.replace_from_game(player=False)
         EventStream.put_nowait(events)
         self.inventory_changed.emit()
 
@@ -550,12 +554,16 @@ class TransferModel(QAbstractListModel):
         self.endRemoveRows()
         # Same ownership of the mid-turn refresh as new_transfer: the Qt model
         # publishes its own batch, so it refreshes motorpools before publishing.
-        self.game_model.game.refresh_motorpools(
+        replanned = self.game_model.game.refresh_motorpools(
             transfer.origin,
             transfer.destination,
             events=events,
             replan_opposing_coalition=True,
         )
+        if replanned:
+            # The replan cleared and rebuilt red.ato.packages in place, which
+            # AtoModel reads live without a change notification.
+            self.game_model.red_ato_model.replace_from_game(player=False)
         EventStream.put_nowait(events)
         self.inventory_changed.emit()
 

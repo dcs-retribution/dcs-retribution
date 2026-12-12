@@ -1234,10 +1234,10 @@ class ControlPoint(MissionTarget, SidcDescribable, ABC):
         for unit_type, count in self.ground_unit_orders.units.items():
             if not isinstance(unit_type, GroundUnitType) or not count:
                 continue
-            # Mirrors GroundUnitOrders.find_ground_unit_source: turn one fills
-            # every purchase at its destination, otherwise only a control point
-            # that can recruit commissions its own orders.
-            if game.turn == 1 or self.can_recruit_ground_units(game):
+            # Mirrors GroundUnitOrders.find_ground_unit_source, which runs after
+            # the turn counter increments: its `game.turn == 1` case is the end
+            # of turn 0, which can_recruit_ground_units already covers.
+            if self.can_recruit_ground_units(game):
                 local_orders[unit_type] += count
             else:
                 inbound_orders[unit_type] += count

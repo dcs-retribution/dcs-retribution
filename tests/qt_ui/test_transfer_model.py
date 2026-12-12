@@ -190,7 +190,9 @@ class FakePurchaseAdapter:
 def _game_model(game: Any, transfer_model: Any = None) -> Any:
     if transfer_model is None:
         transfer_model = MagicMock()
-    return SimpleNamespace(game=game, transfer_model=transfer_model)
+    return SimpleNamespace(
+        game=game, transfer_model=transfer_model, red_ato_model=MagicMock()
+    )
 
 
 def _ground_purchase_fixture(
@@ -623,11 +625,12 @@ def test_transfer_create_refreshes_motorpools_before_publishing(
 
     def record_refresh(
         *control_points: Any, events: Any, replan_opposing_coalition: bool
-    ) -> None:
+    ) -> bool:
         refreshes.append(
             (control_points, replan_opposing_coalition, events is not None)
         )
         order.append("refresh")
+        return False
 
     game.refresh_motorpools = record_refresh
     monkeypatch.setattr(
@@ -655,11 +658,13 @@ def test_transfer_cancel_emits_inventory_changed(app: QApplication) -> None:
 
     def record_refresh(
         *control_points: Any, events: Any, replan_opposing_coalition: bool
-    ) -> None:
+    ) -> bool:
         refreshes.append((control_points, replan_opposing_coalition))
+        return False
 
     game.refresh_motorpools = record_refresh
-    model = TransferModel(_game_model(game))
+    game_model = _game_model(game)
+    model = TransferModel(game_model)
     fired: list[int] = []
     model.inventory_changed.connect(lambda: fired.append(1))
 
@@ -667,6 +672,30 @@ def test_transfer_cancel_emits_inventory_changed(app: QApplication) -> None:
 
     assert fired == [1]
     assert refreshes == [((transfer.origin, transfer.destination), True)]
+    game_model.red_ato_model.replace_from_game.assert_not_called()
+
+
+@pytest.mark.parametrize("action", ["new", "cancel"])
+def test_transfer_replan_resets_red_ato_model(
+    app: QApplication, monkeypatch: pytest.MonkeyPatch, action: str
+) -> None:
+    """A replan rebuilds red.ato in place, so the red ATO view must reset."""
+    blue = _make_pending(Player.BLUE)
+    transfer = _transfer(_cp("Alpha"), _cp("Bravo"), Player.BLUE)
+    if action == "cancel":
+        blue.new_transfer(transfer, datetime.now(), GameUpdateEvents())
+    game = _game_with_settings(blue, _make_pending(Player.RED))
+    game.refresh_motorpools = lambda *_cps, events, replan_opposing_coalition: True
+    monkeypatch.setattr("qt_ui.models.EventStream.put_nowait", lambda events: None)
+    game_model = _game_model(game)
+    model = TransferModel(game_model)
+
+    if action == "new":
+        model.new_transfer(transfer, datetime.now())
+    else:
+        model.cancel_transfer(transfer)
+
+    game_model.red_ato_model.replace_from_game.assert_called_once_with(player=False)
 
 
 def test_sim_update_resets_rows_when_pending_transfers_are_replaced(
