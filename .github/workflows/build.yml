@@ -10,37 +10,14 @@ jobs:
     uses: ./.github/workflows/test.yml
 
   build:
-    runs-on: windows-latest
+    uses: ./.github/workflows/preview-build.yml
+
+  notify:
+    needs: build
+    if: github.event_name == 'push' && github.repository == 'dcs-retribution/dcs-retribution'
+    runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-        with:
-          submodules: true
-
-      - name: Set up Python environment
-        uses: ./.github/actions/setup-liberation-python
-
-      - name: Set up JS environment
-        uses: ./.github/actions/setup-liberation-js
-
-      - name: Set build number
-        run: |
-          [IO.File]::WriteAllLines($pwd.path + "\resources\buildnumber", $env:GITHUB_RUN_NUMBER)
-          [IO.File]::WriteAllLines($pwd.path + "\resources\gitsha", $env:GITHUB_SHA)
-
-      - name: Build app
-        uses: ./.github/actions/build-app
-
-      - name: Create archive
-        run:
-          Compress-Archive -Path .\dist\dcs-retribution\ -DestinationPath
-          dist\dcs-retribution.zip
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: dcs-retribution
-          path: dist/dcs-retribution.zip
-
-      - name: Send status to Discord
+      - name: Send test build status to Discord
         uses: stegzilla/discord-notify@v2
         with:
           webhook_url: ${{ secrets.discord_webhook_betas }}
@@ -49,9 +26,9 @@ jobs:
           include_image: true
           avatar_url: https://github.githubassets.com/images/modules/logos_page/GitHub-Mark.png
           username: GitHub Build Notifier
-        if: github.repository == 'dcs-retribution/dcs-retribution' && startsWith(github.ref_name, 'test')
+        if: startsWith(github.ref_name, 'test')
 
-      - name: Send status to Discord
+      - name: Send dev build status to Discord
         uses: stegzilla/discord-notify@v2
         with:
           webhook_url: ${{ secrets.discord_webhook_alphas }}
@@ -60,4 +37,4 @@ jobs:
           include_image: true
           avatar_url: https://github.githubassets.com/images/modules/logos_page/GitHub-Mark.png
           username: GitHub Build Notifier
-        if: github.repository == 'dcs-retribution/dcs-retribution' && github.ref_name == 'dev'
+        if: github.ref_name == 'dev'
