@@ -4,6 +4,9 @@
 * **[Campaigns]** A campaign air-defense group named with the prefix `FIXED` (e.g. `FIXED SA-2 Damascus`) generates exactly as drawn: every unit at its own position and heading, instead of a stock layout at the group's first unit. Support units the owning faction cannot field are left out, and a faction with a different SAM puts its own radars and launchers on the drawn spots.
 * **[UX]** Add the ability to buy and sell aircraft for OPFOR squadrons through the air wing and squadron dialogs when the "Enable OPFOR Buy/Sell actions" cheat is enabled. Transactions use OPFOR's budget, making it easier for users who want to create missions for the OPFOR side.
 * **[Modding]** Added support for the CurrentHill Iran Military Assets pack: the Shahed-136 launcher, two IRGCN fast-attack craft, and a new `[CH] Iran 2020` faction, behind a New Game mods checkbox. (#886)
+* **[UI]** The Time & Weather dialog shows the generated wind for all three layers and lets you set speed and direction yourself. (#792)
+* **[UI]** The Time & Weather dialog shows sunrise, sunset and the moon for the chosen date, and where the mission start falls against them.
+* **[UI]** The Time & Weather dialog sets temperature, QNH, turbulence, fog and a dust storm. Accepting keeps any value you did not edit.
 * **[Kneeboard]** Use a light-grey daytime kneeboard background instead of near-white, to avoid glare under HDR / Auto-HDR while staying readable in daylight.
 * **[UX]** Hovering a friendly flight's route line on the map highlights it in yellow, and clicking it selects that flight's package (and the flight) in the ATO sidebar.
 * **[UX]** Press Delete with a package selected in the Packages list to cancel it, making it quick to clear several packages in a row.
@@ -38,6 +41,11 @@
 * **[Campaign]** New campaign: Germany - Northern Shield 1988 (Cold War Germany map), by RetLab, built on Starfire's Crossing the Rubicon, SAM sites from Carsten's Cold War Germany Framework and S3ntry's Germany CW Template, drawn as FIXED sites
 
 ## Fixes
+* **[UI]** Accepting the Time & Weather dialog no longer silently re-rolls the wind: the weather object it rebuilt generated a fresh random wind, discarding the one the forecast panel was showing. (#792)
+* **[UI]** Accepting the Time & Weather dialog no longer re-rolls the temperature, pressure, turbulence and fog when the date and weather type are unchanged. (#792)
+* **[UI]** The cloud base and thickness boxes in the Time & Weather dialog no longer cut off five-digit values. (#792)
+* **[UI]** Changing the time or date in the Time & Weather dialog no longer discards the turn's flight plans. They are re-timed to the new mission start. (#792)
+* **[Mission Generation]** Generated fog reaches the mission when "Use DCS' automatic fog setting" is off. It was written with `enable_fog = false`, so DCS dropped it.
 * **[Mission Generation]** A payload with an empty pylon was thrown away whole and the aircraft was planned carrying nothing at all: the Tornado IDS strike fit leaves four stations free, so a Tornado sent on a strike flew with no bombs.
 * **[Campaign AI]** OPFOR's outstanding aircraft and ground unit orders were only refunded on a turn re-plan when the player's "Automate aircraft reinforcements" setting was on; they are now always refunded, as intended.
 * **[Modding]** The CurrentHill ZTQ-15 and PGL-625 had copied the names of the ZTZ-99A2 and the LD-3000 C-RAM, so a faction listing either could field the wrong vehicle. Both now use their own names.
