@@ -23,6 +23,7 @@
 * **[Modding]** Update to CJS Super Hornet Mod to v2.4.5.260501.RC1
 * **[Modding]** Update Community A4EC Mod to 2.3.0 (May 2025)
 * **[Mission Generator]** Squadrons now spawn using the proper country instead of CTJF, enabling various DCS AI voiceovers
+* **[Campaigns]** A mixed-nation (CJTF) faction can list its preferred squadron nations with `squadron_countries`, and a campaign squadron can set its own with `country:`. Squadrons pick a preset from those nations instead of a random one, and generated squadrons fly under the first listed nation. Bluefor Modern and Blufor Current list USA.
 * **[Options]** New option to restrict helmet devices by date
 * **[Flight Plans]** Renaming a waypoint in the flight-plan list now propagates to the aircraft CDU/HUD and the kneeboard, not just the list — one name in all three places (#695).
 * **[Campaigns]** Ability to define motor pool objects which spawn reserve armor

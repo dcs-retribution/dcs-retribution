@@ -1,5 +1,6 @@
 {
   "country": "Combined Joint Task Forces Blue",
+  "squadron_countries": ["USA"],
   "name": "Blufor Current",
   "authors": "Starfire",
   "description": "<p>Combined Blufor in the 2020s intended for use with Currenthill's USA, Sweden, and UK asset packs.</p>",
