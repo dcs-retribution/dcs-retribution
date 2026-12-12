@@ -11,7 +11,7 @@ from game.squadrons.squadrondef import SquadronDef
 from .campaignairwingconfig import CampaignAirWingConfig, SquadronConfig
 from ..ato.flighttype import FlightType
 from ..dcs.aircrafttype import AircraftType
-from ..dcs.countries import country_with_name
+from ..dcs.countries import CJTF_PREFIX, country_with_name
 from ..theater import ControlPoint
 
 if TYPE_CHECKING:
@@ -22,6 +22,9 @@ if TYPE_CHECKING:
 def config_country(config: SquadronConfig) -> Optional[Country]:
     if config.country is None:
         return None
+    # A pin is a real nation; a CJTF country could land on both coalitions.
+    if config.country.startswith(CJTF_PREFIX):
+        raise ValueError(f"Squadron country {config.country!r} is not a nation")
     try:
         return country_with_name(config.country)
     except KeyError as ex:

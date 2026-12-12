@@ -52,6 +52,8 @@ def _pick(assigner: DefaultSquadronAssigner, config: SquadronConfig) -> Any:
 def test_unknown_country_name_raises() -> None:
     with pytest.raises(ValueError):
         config_country(_config("Atlantis"))
+    with pytest.raises(ValueError):
+        config_country(_config("Combined Joint Task Forces Red"))
 
 
 def test_faction_list_picks_first_nation_with_a_preset() -> None:
