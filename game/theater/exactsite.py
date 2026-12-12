@@ -73,6 +73,8 @@ RADAR_CLASSES = {
 }
 #: Metres between units a fitted system adds where no drawn spot is left for them.
 FIT_SPACING_M = 40
+#: Closest a stock layout's extra may stand to another unit of the site.
+EXTRA_CLEARANCE_M = 15
 
 
 def unit_class_of(dcs_type: Type[DcsUnitType]) -> UnitClass:
@@ -82,26 +84,43 @@ def unit_class_of(dcs_type: Type[DcsUnitType]) -> UnitClass:
     return unit_type.unit_class if unit_type is not None else UnitClass.UNKNOWN
 
 
-def _core_ids(types: list[Type[VehicleType]]) -> set[str]:
-    """The drawn units that say what the site is: everything but its trucks."""
-    return {t.id for t in types if unit_class_of(t) is not UnitClass.LOGISTICS}
+#: The units that make a missile site what it is. A match on these outweighs any
+#: number of matching guns, so a SAM site with heavy gun cover stays a SAM site.
+KEY_CLASSES = LAUNCHER_CLASSES | {UnitClass.TRACK_RADAR, UnitClass.SEARCH_TRACK_RADAR}
 
 
-def _match_score(force_group: ForceGroup, core_ids: set[str]) -> int:
-    return len(core_ids & {u.dcs_unit_type.id for u in force_group.units})
+def _scored_ids(types: list[Type[VehicleType]]) -> dict[str, bool]:
+    """The drawn units that say what the site is (everything but its trucks),
+    each marked True when it is a launcher or tracking radar."""
+    scored: dict[str, bool] = {}
+    for t in types:
+        unit_class = unit_class_of(t)
+        if unit_class is not UnitClass.LOGISTICS:
+            scored[t.id] = scored.get(t.id, False) or unit_class in KEY_CLASSES
+    return scored
+
+
+def _match_score(force_group: ForceGroup, scored: dict[str, bool]) -> tuple[int, int]:
+    """Matched launchers and tracking radars first, then any other matched unit."""
+    matched = [
+        is_key
+        for unit_id, is_key in scored.items()
+        if unit_id in {u.dcs_unit_type.id for u in force_group.units}
+    ]
+    return sum(matched), len(matched)
 
 
 def _best_match(
-    groups: list[ForceGroup], core_ids: set[str]
+    groups: list[ForceGroup], scored: dict[str, bool]
 ) -> tuple[Optional[GroupTask], Optional[ForceGroup]]:
     best_task: Optional[GroupTask] = None
     best_group: Optional[ForceGroup] = None
-    best_score = 0
+    best_score = (0, 0)
     for task in AIR_DEFENSE_TASKS:
         for force_group in groups:
             if task not in force_group.tasks:
                 continue
-            score = _match_score(force_group, core_ids)
+            score = _match_score(force_group, scored)
             if score > best_score:
                 best_task, best_group, best_score = task, force_group, score
     return best_task, best_group
@@ -109,7 +128,7 @@ def _best_match(
 
 def classify(types: list[Type[VehicleType]]) -> Optional[GroupTask]:
     """The air-defense task of the preset group the drawn units match best."""
-    task, _ = _best_match(ForceGroup.preset_groups(), _core_ids(types))
+    task, _ = _best_match(ForceGroup.preset_groups(), _scored_ids(types))
     if task is not None:
         return task
     # Factions field EWRs and many SHORAD and AAA systems from single units, not
@@ -134,8 +153,12 @@ def faction_group_for(
         return None
     # Only shared launchers or tracking radars make a system the closest one; a
     # shared search radar (the P-19 of SA-2, SA-3 and SA-6) would pick SA-6 every time.
-    core = {t.id for t in types if _is_core(unit_class_of(t), task)}
-    _, best = _best_match(candidates, core)
+    scored = {
+        unit_id: is_key
+        for unit_id, is_key in _scored_ids(types).items()
+        if _is_core(unit_class_of(vehicle_map[unit_id]), task)
+    }
+    _, best = _best_match(candidates, scored)
     return best if best is not None else random.choice(candidates)
 
 
@@ -229,13 +252,20 @@ def fit_faction_system(
     kept: list[tuple[PointWithHeading, Type[VehicleType]]] = []
     shooter_spots: list[PointWithHeading] = []
     other_spots: list[tuple[PointWithHeading, UnitClass]] = []
+    drew_shooters = False
     for position, dcs_type in drawn:
         unit_class = unit_class_of(dcs_type)
         if not _is_spot(unit_class, task):
             if unit_class is UnitClass.LOGISTICS or dcs_type in fieldable:
                 kept.append((position, dcs_type))
         elif _shoots(unit_class, task):
-            shooter_spots.append(position)
+            drew_shooters = True
+            # A gun or short-range system works on its own, so one the faction
+            # fields stays as drawn; only the spots it cannot field are fitted.
+            if unit_class in GUN_CLASSES and dcs_type in fieldable:
+                kept.append((position, dcs_type))
+            else:
+                shooter_spots.append(position)
         else:
             other_spots.append((position, unit_class))
 
@@ -250,16 +280,24 @@ def fit_faction_system(
             Heading.from_degrees(0),
         )
 
+    # Closest matches first: a track radar takes a drawn track or search-and-track
+    # radar's spot before a search radar can, whatever order the layout lists them.
+    pairs = sorted(
+        (_spot_rank(spot_class, unit_class_of(unit_type)), unit_index, spot_index)
+        for unit_index, unit_type in enumerate(others)
+        for spot_index, (_, spot_class) in enumerate(other_spots)
+    )
+    spot_for: dict[int, int] = {}
+    for _, unit_index, spot_index in pairs:
+        if unit_index not in spot_for and spot_index not in spot_for.values():
+            spot_for[unit_index] = spot_index
     fitted: list[tuple[PointWithHeading, Type[VehicleType]]] = []
-    for unit_type in others:
-        if other_spots:
-            unit_class = unit_class_of(unit_type)
-            best = min(other_spots, key=lambda s: _spot_rank(s[1], unit_class))
-            other_spots.remove(best)
-            fitted.append((best[0], unit_type))
+    for unit_index, unit_type in enumerate(others):
+        if unit_index in spot_for:
+            fitted.append((other_spots[spot_for[unit_index]][0], unit_type))
         else:
             fitted.append((beside_site(), unit_type))
-    if shooters:
+    if shooters and (shooter_spots or not drew_shooters):
         for index, position in enumerate(shooter_spots or [beside_site()]):
             fitted.append((position, shooters[index % len(shooters)]))
     return fitted + kept
@@ -270,6 +308,7 @@ def _add_layout_extras(
 ) -> None:
     if not force_group.layouts:
         return
+    drawn = {id(u) for g in go.groups for u in g.units}
     layout = random.choice(force_group.layouts)
     for tgo_group in layout.groups:
         for unit_group in tgo_group.unit_groups:
@@ -284,6 +323,34 @@ def _add_layout_extras(
             force_group.create_theater_group_for_tgo(
                 go, unit_group, f"{name} ({tgo_group.group_name})", game, unit_type
             )
+    _clear_overlapping_extras(go, drawn)
+
+
+def _clear_overlapping_extras(go: IadsGroundObject, drawn: set[int]) -> None:
+    """Drop each layout extra that stands on a drawn unit or an earlier extra.
+
+    The stock layout's offsets know nothing of where the designer put the drawn
+    units, so an extra can land on one; two DCS vehicles in one place collide.
+    """
+    placed = [u.position for g in go.groups for u in g.units if id(u) in drawn]
+    for group in list(go.groups):
+        clear: list[TheaterUnit] = []
+        for unit in group.units:
+            if id(unit) in drawn:
+                clear.append(unit)
+            elif all(
+                unit.position.distance_to_point(p) >= EXTRA_CLEARANCE_M for p in placed
+            ):
+                placed.append(unit.position)
+                clear.append(unit)
+            else:
+                logging.info(
+                    f"{go.name}: layout extra {unit.type.id} would stand on "
+                    "another unit of the site and is left out"
+                )
+        group.units = clear
+        if not clear:
+            go.groups.remove(group)
 
 
 def _generate_stock_site(

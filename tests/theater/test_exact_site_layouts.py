@@ -10,6 +10,7 @@ import copy
 import shutil
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import dcs
@@ -25,15 +26,21 @@ from game.data.groups import GroupTask
 from game.factions import FACTIONS
 from game.settings import Settings
 from game.theater.exactsite import (
+    EXTRA_CLEARANCE_M,
     LAUNCHER_CLASSES,
     RADAR_CLASSES,
+    _clear_overlapping_extras,
     classify,
     faction_group_for,
+    fit_faction_system,
 )
+from game.point_with_heading import PointWithHeading
 from game.theater.iadsnetwork.iadsrole import IadsRole
+from game.theater.player import Player
 from game.theater.start_generator import GameGenerator, GeneratorSettings, ModSettings
 from game.theater.theatergroundobject import TheaterGroundObject
 from game.theater.theatergroup import IadsGroundGroup
+from game.utils import Heading
 
 CAMPAIGN = Path("resources/campaigns/black_sea.yaml")
 
@@ -240,7 +247,6 @@ def test_drawn_guns_are_the_sites_point_defense(game: Any) -> None:
 
 
 def _placed(tgo: TheaterGroundObject) -> dict[tuple[int, int], set[str]]:
-    # Template extras are placed around the first unit, so a spot can hold two.
     placed: dict[tuple[int, int], set[str]] = {}
     for u in tgo.units:
         placed.setdefault((round(u.position.x), round(u.position.y)), set()).add(
@@ -273,8 +279,9 @@ def test_the_factions_own_system_takes_the_drawn_spots(game: Any) -> None:
     tgo = _tgo(game, "fixed-patriot test")
     assert tgo.control_point.captured.is_red
     placed = _placed(tgo)
-    assert AirDefence.Patriot_str.id not in placed.values()
-    assert AirDefence.Patriot_ln.id not in placed.values()
+    all_ids = set().union(*placed.values())
+    assert AirDefence.Patriot_str.id not in all_ids
+    assert AirDefence.Patriot_ln.id not in all_ids
     classes = {u.type.id: u.unit_type.unit_class for u in tgo.units if u.unit_type}
     for unit in _drawn(tgo):
         spot = (round(unit.position.x), round(unit.position.y))
@@ -323,3 +330,80 @@ def test_a_shared_launcher_picks_the_matching_system(game: Any) -> None:
     for _ in range(10):
         group = faction_group_for(forces, GroupTask.MERAD, sa11)
         assert group is not None and group.name == "SA-11"
+
+
+def test_a_sam_site_with_heavy_gun_cover_stays_a_sam_site(game: Any) -> None:
+    # Three guns match a flak preset; the SA-2 radar and launcher still decide.
+    vietnam_sa2 = [
+        AirDefence.SNR_75V,
+        AirDefence.S_75M_Volhov,
+        AirDefence.S_60_Type59_Artillery,
+        AirDefence.KS_19,
+        AirDefence.flak18,
+    ]
+    assert classify(vietnam_sa2) is GroupTask.MERAD
+
+
+def test_fixed_groups_are_never_read_as_other_campaign_objects() -> None:
+    mission = dcs.Mission()
+    loader = MizCampaignLoader.__new__(MizCampaignLoader)
+    loader.mission = mission
+    mission.coalition["blue"].add_country(MizCampaignLoader.BLUE_COUNTRY)
+    mission.coalition["red"].add_country(MizCampaignLoader.RED_COUNTRY)
+    origin = Point(0, 0, mission.terrain)
+    blue, red = loader.blue, loader.red
+    # Each FIXED site is led by the unit type that otherwise marks a FOB.
+    for country, name, unit_type in (
+        (blue, "FIXED Hawk", Unarmed.M_818),
+        (blue, "Invisible FOB", Unarmed.M_818),
+        (red, "FIXED SA-2", Unarmed.KrAZ6322),
+        (red, "Neutral FOB", Unarmed.KrAZ6322),
+    ):
+        mission.vehicle_group(country, name, unit_type, origin)
+    assert [g.name for g in loader.invisible_fobs(Player.BLUE)] == ["Invisible FOB"]
+    assert [g.name for g in loader.neutral_fobs] == ["Neutral FOB"]
+    assert {g.name for g in loader.exact_air_defenses} == {"FIXED Hawk", "FIXED SA-2"}
+
+
+def test_fitting_keeps_the_drawn_guns_the_faction_fields(game: Any) -> None:
+    terrain = game.theater.terrain
+    spot = lambda east: PointWithHeading.from_point(  # noqa: E731
+        Point(0, east, terrain), Heading.from_degrees(0)
+    )
+    drawn = [
+        (spot(0), AirDefence.Osa_9A33_ln),
+        (spot(100), AirDefence.ZU_23_Emplacement),
+        (spot(200), AirDefence.ZU_23_Emplacement),
+    ]
+    forces = ArmedForces(FACTIONS["Russia 2010"])
+    force_group = faction_group_for(forces, GroupTask.SHORAD, [AirDefence.Tor_9A331])
+    assert force_group is not None
+    fitted = fit_faction_system(
+        drawn, GroupTask.SHORAD, force_group, {AirDefence.ZU_23_Emplacement}
+    )
+    assert fitted is not None
+    by_east = {round(p.y): t for p, t in fitted}
+    assert by_east[100] is AirDefence.ZU_23_Emplacement
+    assert by_east[200] is AirDefence.ZU_23_Emplacement
+    assert by_east[0] in {u.dcs_unit_type for u in force_group.units}
+
+
+def test_layout_extras_never_stand_on_a_drawn_unit(game: Any) -> None:
+    terrain = game.theater.terrain
+
+    def unit(east: float) -> Any:
+        return SimpleNamespace(
+            position=Point(0, east, terrain), type=SimpleNamespace(id="extra")
+        )
+
+    radar, launcher = unit(0), unit(200)
+    on_radar, clear, on_clear = unit(5), unit(100), unit(100 + EXTRA_CLEARANCE_M / 2)
+    sam = SimpleNamespace(units=[radar, launcher, on_radar])
+    extras = SimpleNamespace(units=[clear, on_clear])
+    lone = SimpleNamespace(units=[unit(195)])
+    go = SimpleNamespace(name="site", groups=[sam, extras, lone])
+    _clear_overlapping_extras(go, {id(radar), id(launcher)})
+    assert sam.units == [radar, launcher]
+    assert extras.units == [clear]
+    assert go.groups == [sam, extras]
+

@@ -177,19 +177,30 @@ class MizCampaignLoader:
             if group.units[0].type == self.LHA_UNIT_TYPE:
                 yield group
 
+    def _vehicle_groups(self, *countries: Country) -> Iterator[VehicleGroup]:
+        """The countries' vehicle groups, less FIXED sites.
+
+        A FIXED group is only ever an air-defense site, whatever its first unit,
+        so no other kind of campaign object is read from it.
+        """
+        for country in countries:
+            for group in country.vehicle_group:
+                if not self.is_exact_site(group):
+                    yield group
+
     def fobs(self, blue: Player) -> Iterator[VehicleGroup]:
-        for group in self.country(blue).vehicle_group:
+        for group in self._vehicle_groups(self.country(blue)):
             if group.units[0].type == self.FOB_UNIT_TYPE:
                 yield group
 
     def invisible_fobs(self, blue: Player) -> Iterator[VehicleGroup]:
-        for group in self.country(blue).vehicle_group:
+        for group in self._vehicle_groups(self.country(blue)):
             if group.units[0].type == self.INVISIBLE_FOB_UNIT_TYPE:
                 yield group
 
     @property
     def neutral_fobs(self) -> Iterator[VehicleGroup]:
-        for group in self.red.vehicle_group:
+        for group in self._vehicle_groups(self.red):
             if group.units[0].type == self.NEUTRAL_FOB_UNIT_TYPE:
                 yield group
 
@@ -207,13 +218,13 @@ class MizCampaignLoader:
 
     @property
     def missile_sites(self) -> Iterator[VehicleGroup]:
-        for group in self.red.vehicle_group:
+        for group in self._vehicle_groups(self.red):
             if group.units[0].type == self.MISSILE_SITE_UNIT_TYPE:
                 yield group
 
     @property
     def coastal_defenses(self) -> Iterator[VehicleGroup]:
-        for group in self.red.vehicle_group:
+        for group in self._vehicle_groups(self.red):
             if group.units[0].type == self.COASTAL_DEFENSE_UNIT_TYPE:
                 yield group
 
@@ -234,47 +245,37 @@ class MizCampaignLoader:
 
     @property
     def long_range_sams(self) -> Iterator[VehicleGroup]:
-        for group in self.red.vehicle_group:
-            if self.is_exact_site(group):
-                continue
+        for group in self._vehicle_groups(self.red):
             if group.units[0].type in self.LONG_RANGE_SAM_UNIT_TYPES:
                 yield group
 
     @property
     def medium_range_sams(self) -> Iterator[VehicleGroup]:
-        for group in self.red.vehicle_group:
-            if self.is_exact_site(group):
-                continue
+        for group in self._vehicle_groups(self.red):
             if group.units[0].type in self.MEDIUM_RANGE_SAM_UNIT_TYPES:
                 yield group
 
     @property
     def short_range_sams(self) -> Iterator[VehicleGroup]:
-        for group in self.red.vehicle_group:
-            if self.is_exact_site(group):
-                continue
+        for group in self._vehicle_groups(self.red):
             if group.units[0].type in self.SHORT_RANGE_SAM_UNIT_TYPES:
                 yield group
 
     @property
     def aaa(self) -> Iterator[VehicleGroup]:
-        for group in itertools.chain(self.blue.vehicle_group, self.red.vehicle_group):
-            if self.is_exact_site(group):
-                continue
+        for group in self._vehicle_groups(self.blue, self.red):
             if group.units[0].type in self.AAA_UNIT_TYPES:
                 yield group
 
     @property
     def ewrs(self) -> Iterator[VehicleGroup]:
-        for group in self.red.vehicle_group:
-            if self.is_exact_site(group):
-                continue
+        for group in self._vehicle_groups(self.red):
             if group.units[0].type in self.EWR_UNIT_TYPE:
                 yield group
 
     @property
     def armor_groups(self) -> Iterator[VehicleGroup]:
-        for group in itertools.chain(self.blue.vehicle_group, self.red.vehicle_group):
+        for group in self._vehicle_groups(self.blue, self.red):
             if group.units[0].type in self.ARMOR_GROUP_UNIT_TYPE:
                 yield group
 
@@ -412,7 +413,7 @@ class MizCampaignLoader:
 
     @property
     def front_line_path_groups(self) -> Iterator[VehicleGroup]:
-        for group in self.country(blue=Player.BLUE).vehicle_group:
+        for group in self._vehicle_groups(self.country(blue=Player.BLUE)):
             if group.units[0].type == self.FRONT_LINE_UNIT_TYPE:
                 yield group
 
@@ -442,7 +443,7 @@ class MizCampaignLoader:
 
     @property
     def cp_convoy_spawns(self) -> Iterator[VehicleGroup]:
-        for group in self.country(blue=Player.BLUE).vehicle_group:
+        for group in self._vehicle_groups(self.country(blue=Player.BLUE)):
             if group.units[0].type == self.CP_CONVOY_SPAWN_TYPE:
                 yield group
 
