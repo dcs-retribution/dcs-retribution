@@ -39,6 +39,7 @@ from uuid import UUID
 from typing import TYPE_CHECKING, Final
 
 from game.ato import FlightType
+from game.ato.flightwaypointtype import FlightWaypointType
 from game.data.units import UnitClass
 from game.theater import TheaterGroundObject
 from game.theater.player import Player
@@ -81,6 +82,8 @@ class FlightMetadata:
     target_site_id: UUID | None
     role: str
     units: list[FlightUnitMetadata] = field(default_factory=list)
+    join_x: float | None = None
+    join_z: float | None = None
 
 
 # Coarse per-unit threat categories for later KICAS combat tasking. The exact
@@ -171,6 +174,26 @@ class ReportingMetadataGenerator:
         for flight_data in self.mission_data.flights:
             self._collect_flight(flight_data)
 
+    def _join_point(self, flight_data: FlightData) -> tuple[float | None, float | None]:
+        """Map position of the flight's JOIN waypoint, if one exists.
+
+        The runtime uses it to prompt the flight's Overlord check-in once,
+        when the occupied players depart the JOIN point. Flights without a
+        JOIN waypoint (e.g. airstarts near the patrol area) get no prompt
+        position and the runtime never prompts.
+        """
+        join_waypoint = next(
+            (
+                waypoint
+                for waypoint in getattr(flight_data, "waypoints", None) or ()
+                if waypoint.waypoint_type is FlightWaypointType.JOIN
+            ),
+            None,
+        )
+        if join_waypoint is None:
+            return None, None
+        return join_waypoint.position.x, join_waypoint.position.y
+
     def _collect_flight(self, flight_data: FlightData) -> None:
         if not flight_data.friendly.is_blue:
             return
@@ -201,6 +224,7 @@ class ReportingMetadataGenerator:
         # spot or submit reports; planning already rejects such flights).
         if flight_data.flight_type in (FlightType.RECON, FlightType.KICAS):
             if flight_data.client_units:
+                join_x, join_z = self._join_point(flight_data)
                 self.flights.append(
                     FlightMetadata(
                         group_id=first.flight.group_id,
@@ -208,6 +232,8 @@ class ReportingMetadataGenerator:
                         target_site_id=target_site_id,
                         role=flight_data.flight_type.value,
                         units=units,
+                        join_x=join_x,
+                        join_z=join_z,
                     )
                 )
             else:
@@ -280,6 +306,9 @@ class ReportingMetadataGenerator:
             flight_item.add_key_value("role", flight.role)
             if flight.target_site_id is not None:
                 flight_item.add_key_value("target", str(flight.target_site_id))
+            if flight.join_x is not None and flight.join_z is not None:
+                flight_item.add_key_value("joinX", str(flight.join_x))
+                flight_item.add_key_value("joinZ", str(flight.join_z))
             units_item = flight_item.add_item("units")
             for flight_unit in flight.units:
                 unit_item = units_item.add_item()

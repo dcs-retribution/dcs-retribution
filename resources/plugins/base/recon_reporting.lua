@@ -14,7 +14,19 @@
 --                           type = "<dcs type id>", sam = true|false } } }, ... }
 --   Flights = { { groupId = <dcs group id>, name = "<callsign>",
 --                 target = "<site uuid>"|nil,           -- package target if a site TGO
+--                 joinX = <num>|nil, joinZ = <num>|nil, -- JOIN waypoint position
 --                 units = { { name = "<dcs unit name>", client = true|false } } } }
+--
+-- Once the flight's occupied players are airborne and depart the JOIN point
+-- (per unit: closest approach within 5 NM, followed by growth past 1 NM), the
+-- flight is prompted once to check in; the F10 menu then carries a single
+-- "Check in with Overlord" command whose acknowledgement is idempotent and
+-- shared by the whole flight. Flights without a JOIN position are never
+-- prompted, nor are flights that checked in already.
+--
+-- Menus are rebuilt only when their entry set or labels change (signature
+-- compare, same pattern as kicas.lua); polls that observe nothing new never
+-- touch the F10 tree, so commands stay selectable across unchanged polls.
 --
 -- Only player-coalition Recon/KICAS flights with at least one client slot are
 -- listed; only occupied flights are ever eligible (Unit.getPlayerName polling
@@ -87,6 +99,14 @@ end
 
 RECON_POLL_IN_SECONDS = 10
 RECON_VISUAL_RANGE_IN_METERS = 10 * 1852 -- 10 NM
+-- A flight has departed the JOIN point once an airborne, occupied unit's
+-- distance to it has grown this far past the closest approach seen so far.
+RECON_JOIN_DEPARTURE_RADIUS_IN_METERS = 1852 -- 1 NM
+-- Growth only counts as departure for a unit whose own closest approach to
+-- JOIN came within this distance. A flight that takes off far from JOIN and
+-- turns away never arms, so it is never prompted for leaving a JOIN it never
+-- flew.
+RECON_JOIN_ARM_DISTANCE_IN_METERS = 5 * 1852 -- 5 NM
 
 recon_reporting = {
     _flights = {},        -- group id -> reporting flight state
@@ -104,6 +124,10 @@ recon_reporting = {
 }
 
 local state = recon_reporting
+
+-- Lua 5.1 (DCS / LuaJIT) provides global `unpack`; 5.2+ moved it to
+-- table.unpack.
+local unpack_args = table.unpack or unpack
 
 -- Metadata indexing ------------------------------------------------------------
 -- LuaData-injected values are Lua strings; numeric fields are converted
@@ -182,6 +206,25 @@ local function player_name_of(unit)
         return name
     end
     return nil
+end
+
+-- Player occupancy of a flight's client slots: a slot whose unit has no player
+-- (an AI-flown vacated slot in multiplayer) is not occupied, even though the
+-- aircraft still exists.
+local function occupied_units(flight)
+    local occupied = {}
+    for _, member in pairs(flight.units) do
+        if member.client then
+            local unit = unit_by_name(member.name)
+            if unit then
+                local player = player_name_of(unit)
+                if player ~= nil then
+                    occupied[#occupied + 1] = unit
+                end
+            end
+        end
+    end
+    return occupied
 end
 
 -- Health sampling. Normalized available health in [0, 1]; nil when not
@@ -350,6 +393,14 @@ end
 -- Menus ------------------------------------------------------------------------
 
 local menu_roots = {} -- group id -> root menu path token
+local menu_commands = {} -- group id -> array of command path tokens under the root
+
+local function remove_flight_commands(group_id)
+    for _, token in ipairs(menu_commands[group_id] or {}) do
+        pcall(missionCommands.removeItemForGroup, group_id, token)
+    end
+    menu_commands[group_id] = nil
+end
 
 local function remove_flight_menu(group_id)
     local root = menu_roots[group_id]
@@ -357,6 +408,7 @@ local function remove_flight_menu(group_id)
         pcall(missionCommands.removeItemForGroup, group_id, root)
         menu_roots[group_id] = nil
     end
+    menu_commands[group_id] = nil
 end
 
 -- Knowledge is per flight: the label reflects only what THIS flight's
@@ -395,23 +447,184 @@ local function contact_label(site_uuid, flight)
     return "Report contact: " .. table.concat(parts, ", ")
 end
 
-local function build_flight_menu(flight)
+-- Menu entry set for a flight: the one-time Overlord check-in command once the
+-- flight has been prompted after departing JOIN (or already sees contacts),
+-- and one report command per observed, unreported site.
+local function menu_entries(flight)
+    local entries = {}
+    local unreported = false
+    for site_uuid in pairs(flight.contacts) do
+        if not flight.submitted[site_uuid] then
+            unreported = true
+            entries[#entries + 1] = {
+                key = "report:" .. site_uuid,
+                label = contact_label(site_uuid, flight),
+                handler = recon_reporting.submit_report,
+                args = { flight.group_id, site_uuid },
+            }
+        end
+    end
+    if not flight.checked_in and (flight.prompted or unreported) then
+        table.insert(entries, 1, {
+            key = "checkin",
+            label = "Check in with Overlord",
+            handler = recon_reporting.check_in,
+            args = { flight.group_id },
+        })
+    end
+    return entries
+end
+
+-- Signature of the currently built menu: keys plus labels, so a label change
+-- from newly identified knowledge also rebuilds. Menus are rebuilt only when
+-- this changes; unchanged polls never touch the player's F10 tree.
+local function menu_signature(entries)
+    local parts = {}
+    for _, entry in ipairs(entries) do
+        parts[#parts + 1] = entry.key .. "#" .. entry.label
+    end
+    return table.concat(parts, "|")
+end
+
+local function rebuild_flight_menu(flight)
+    local entries = menu_entries(flight)
+    local signature = menu_signature(entries)
+    if #entries == 0 then
+        -- An occupied flight keeps its persistent root even when it has nothing
+        -- to offer right now (just checked in with no reports, or submitted its
+        -- last report): the stale commands are removed individually while the
+        -- root stays, so the menu never disappears and reappears under the
+        -- player's F10 tree. Only abandonment removes the root itself.
+        if menu_roots[flight.group_id] ~= nil then
+            remove_flight_commands(flight.group_id)
+        end
+        flight.menu_signature = signature
+        return
+    end
+    if flight.menu_signature == signature and menu_roots[flight.group_id] ~= nil then
+        return
+    end
     remove_flight_menu(flight.group_id)
     local ok_root, root = pcall(missionCommands.addSubMenuForGroup,
         flight.group_id, "Overlord Intel")
     if not ok_root or root == nil then
+        -- Keep the stale signature unset so the next poll retries the build.
+        flight.menu_signature = nil
         return
     end
     menu_roots[flight.group_id] = root
-    flight.menu_commands = {}
-    for site_uuid, _ in pairs(flight.contacts) do
-        if not flight.submitted[site_uuid] then
-            local ok, token = pcall(missionCommands.addCommandForGroup,
-                flight.group_id, contact_label(site_uuid, flight), root, function()
-                    recon_reporting.submit_report(flight.group_id, site_uuid)
-                end)
-            if ok and token ~= nil then
-                flight.menu_commands[site_uuid] = token
+    menu_commands[flight.group_id] = {}
+    for _, entry in ipairs(entries) do
+        local captured = entry
+        local ok_command, token = pcall(missionCommands.addCommandForGroup,
+            flight.group_id, captured.label, root, function()
+                captured.handler(unpack_args(captured.args))
+            end)
+        if ok_command and token ~= nil then
+            menu_commands[flight.group_id][#menu_commands[flight.group_id] + 1] = token
+        end
+    end
+    flight.menu_signature = signature
+end
+
+-- Check-in acknowledgement. Idempotent: the command exists only until the
+-- first acknowledgement, and repeated callbacks (stale menu entries, double
+-- clicks, multiplayer races) never duplicate anything.
+function recon_reporting.check_in(group_id)
+    local flight = state._flights[group_id]
+    if not flight or flight.checked_in then
+        return
+    end
+    flight.checked_in = true
+    rebuild_flight_menu(flight)
+
+    if recon_kicas_audio and type(recon_kicas_audio.play) == "function" then
+        pcall(recon_kicas_audio.play, "report_acknowledged")
+    end
+    local player_units = {}
+    for _, member in pairs(flight.units) do
+        if member.client then
+            player_units[#player_units + 1] = member.name
+        end
+    end
+    if #player_units > 0 and mist and mist.message and mist.message.add then
+        pcall(mist.message.add, {
+            text = "Overlord copies, " .. flight.name .. " checked in.",
+            displayTime = 10,
+            msgFor = { units = player_units },
+        })
+    end
+end
+
+-- One-time check-in prompt at departure from the flight's JOIN point. Fires
+-- once per flight (shared across all of its players), and only once an
+-- occupied unit is airborne and has moved away from the closest approach to
+-- JOIN seen so far, so a flight that has not flown the departure yet is never
+-- prompted early. Flights without a JOIN position in the metadata are never
+-- prompted.
+local function prompt_check_in(flight)
+    if flight.prompted or flight.checked_in then
+        return
+    end
+    flight.prompted = true
+    local player_units = {}
+    for _, member in pairs(flight.units) do
+        if member.client then
+            player_units[#player_units + 1] = member.name
+        end
+    end
+    if #player_units > 0 and mist and mist.message and mist.message.add then
+        pcall(mist.message.add, {
+            text = "Overlord: " .. flight.name
+                .. ", check in via F10 > Overlord Intel > Check in with Overlord.",
+            displayTime = 20,
+            msgFor = { units = player_units },
+        })
+    end
+end
+
+-- Departure from the flight's JOIN point is tracked per unit: each occupied,
+-- airborne unit records its own closest approach to JOIN, and only growth past
+-- that unit's own minimum (from within the arm distance) counts as departure.
+-- Sampling is restricted to player-occupied airborne units, not merely present
+-- ones: in multiplayer an unoccupied client slot keeps existing as an
+-- AI-flown aircraft whose movement must never spend the flight's one prompt.
+-- A unit that loses its player or lands loses its sample, so a reoccupied slot
+-- or relanded aircraft starts fresh. The prompt itself is still once per
+-- flight, shared by all of its players.
+local function update_join_departure(flight)
+    if flight.join_x == nil or flight.join_z == nil or flight.prompted
+        or flight.checked_in then
+        return
+    end
+    local occupied_air = {}
+    for _, unit in pairs(occupied_units(flight)) do
+        local ok_air, in_air = pcall(function() return unit:inAir() end)
+        if ok_air and in_air == true then
+            occupied_air[unit:getName()] = true
+        end
+    end
+    for _, member in pairs(flight.units) do
+        if member.client then
+            local unit = unit_by_name(member.name)
+            local point
+            if unit and occupied_air[member.name] then
+                point = unit_point(unit)
+            end
+            if point == nil then
+                flight.join_min_distances[member.name] = nil
+            else
+                local distance = distance_in_meters(point,
+                    { x = flight.join_x, z = flight.join_z })
+                local min_distance = flight.join_min_distances[member.name]
+                if min_distance == nil or distance < min_distance then
+                    flight.join_min_distances[member.name] = distance
+                elseif distance > min_distance
+                    + RECON_JOIN_DEPARTURE_RADIUS_IN_METERS
+                    and min_distance <= RECON_JOIN_ARM_DISTANCE_IN_METERS then
+                    prompt_check_in(flight)
+                    return
+                end
             end
         end
     end
@@ -482,12 +695,9 @@ function recon_reporting.submit_report(group_id, site_uuid)
         return
     end
     flight.submitted[site_uuid] = true
-
-    local token = flight.menu_commands and flight.menu_commands[site_uuid]
-    if token ~= nil then
-        pcall(missionCommands.removeItemForGroup, group_id, token)
-        flight.menu_commands[site_uuid] = nil
-    end
+    -- Drop the submitted site from the menu immediately; the signature change
+    -- makes the rebuild happen without touching unrelated commands.
+    rebuild_flight_menu(flight)
 
     local first = state._reports[site_uuid]
     local x, z = site_position(site_uuid, flight.last_position or { x = 0, z = 0 })
@@ -553,22 +763,6 @@ function recon_reporting.submit_report(group_id, site_uuid)
 end
 
 -- Occupancy and the periodic poll ------------------------------------------------
-
-local function occupied_units(flight)
-    local occupied = {}
-    for _, member in pairs(flight.units) do
-        if member.client then
-            local unit = unit_by_name(member.name)
-            if unit then
-                local player = player_name_of(unit)
-                if player ~= nil then
-                    occupied[#occupied + 1] = unit
-                end
-            end
-        end
-    end
-    return occupied
-end
 
 local function detect_contacts(flight)
     local found = {}
@@ -643,10 +837,18 @@ function recon_reporting.poll()
                     flight.contacts[site_uuid][unit_name] = true
                 end
             end
-            build_flight_menu(flight)
+            -- Prompt before rebuilding so a departure this tick shows the
+            -- check-in command immediately. Unchanged polls leave the menu
+            -- untouched (signature-gated rebuild).
+            update_join_departure(flight)
+            rebuild_flight_menu(flight)
         elseif flight.active then
             flight.active = false
             remove_flight_menu(flight.group_id)
+            flight.menu_signature = nil
+            -- All players gone: closest-approach minima must not survive into
+            -- a later reoccupation; rejoining samples fresh.
+            flight.join_min_distances = {}
             if state._callbacks.on_flight_abandoned then
                 pcall(state._callbacks.on_flight_abandoned,
                     flight.group_id, flight.name)
@@ -865,16 +1067,21 @@ for _, flight_meta in pairs(dcsRetribution.ReconReporting.Flights or {}) do
                 group_id = group_id,
                 name = flight_meta.name or tostring(group_id),
                 target = type(flight_meta.target) == "string" and flight_meta.target or nil,
+                join_x = tonumber(flight_meta.joinX),
+                join_z = tonumber(flight_meta.joinZ),
                 units = members,
                 identified = {},
                 contacts = {},
                 submitted = {},
-                menu_commands = {},
                 active = false,
                 occupied_seen = false,
                 executed = false,
                 last_position = { x = 0, z = 0 },
                 ai_detection_suspended = false,
+                prompted = false,
+                checked_in = false,
+                menu_signature = nil,
+                join_min_distances = {},
             }
             state._flights[group_id] = flight
             state._flights_by_name[flight.name] = flight
@@ -910,7 +1117,10 @@ for _, flight_meta in pairs(dcsRetribution.ReconReporting.TargetedFlights or {})
     end
 end
 
-mist.scheduleFunction(recon_reporting.poll, {}, timer.getTime() + RECON_POLL_IN_SECONDS)
+-- The fourth argument is the repeat interval; without it mist runs the task
+-- once and removes it, which would end all polling after the first tick.
+mist.scheduleFunction(recon_reporting.poll, {}, timer.getTime() + RECON_POLL_IN_SECONDS,
+    RECON_POLL_IN_SECONDS)
 
 if world and world.addEventHandler and world.event and world.event.S_EVENT_TAKEOFF then
     world.addEventHandler({

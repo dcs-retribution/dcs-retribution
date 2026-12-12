@@ -57,6 +57,7 @@ from dcs.unitgroup import MovingGroup, ShipGroup, StaticGroup, VehicleGroup
 from dcs.unittype import ShipType, VehicleType
 from dcs.vehicles import vehicle_map, Unarmed, Fortification as VehicleFortification
 
+from game.fog import player_visible_ground_object
 from game.missiongenerator.groundforcepainter import (
     NavalForcePainter,
     GroundForcePainter,
@@ -287,6 +288,26 @@ class GroundObjectGenerator:
     def culled(self) -> bool:
         return self.game.iads_considerate_culling(self.ground_object)
 
+    @property
+    def hidden_on_mfd(self) -> bool:
+        """MFD threat-ring visibility for this site's groups.
+
+        DCS auto-populates cockpit MFD threat rings (F/A-18 SA page, F-16 HSD,
+        AH-64 TSD) from mission content for every hostile group that is not
+        flagged hidden on MFD: the rings are static pre-briefed intel, not
+        sensor output. An enemy site the player's fog of war does not consider
+        known must not leak those rings, so it is hidden on MFDs at generation
+        time. Known sites and friendly/neutral locations keep the
+        campaign-configured visibility. This only affects the pre-briefed
+        symbology: live RWR/sensor warnings and the F10 map's own fog rules
+        are separate systems and stay untouched. Note the flag is read when
+        the group spawns, so a site that becomes known mid-mission does not
+        gain a ring until the next mission.
+        """
+        if not player_visible_ground_object(self.game, self.ground_object):
+            return True
+        return self.ground_object.hide_on_mfd
+
     def generate(self) -> None:
         if self.culled:
             return
@@ -358,7 +379,7 @@ class GroundObjectGenerator:
             self._register_theater_unit(unit, vehicle_group.units[-1])
         if vehicle_group is None:
             raise RuntimeError(f"Error creating VehicleGroup for {group_name}")
-        vehicle_group.hidden_on_mfd = self.ground_object.hide_on_mfd
+        vehicle_group.hidden_on_mfd = self.hidden_on_mfd
         return vehicle_group
 
     def create_ship_group(
@@ -396,7 +417,7 @@ class GroundObjectGenerator:
             self._register_theater_unit(unit, ship_group.units[-1])
         if ship_group is None:
             raise RuntimeError(f"Error creating ShipGroup for {group_name}")
-        ship_group.hidden_on_mfd = self.ground_object.hide_on_mfd
+        ship_group.hidden_on_mfd = self.hidden_on_mfd
         return ship_group
 
     def sail_to_destination(self, destination: Point, group: ShipGroup) -> Heading:

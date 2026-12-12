@@ -2,8 +2,11 @@
 
 ## Bugfixes
 * **[Missions]** Fixed mission generation failing with `'Point' object has no attribute 'alt'` when Taking Off with a player Recon or KICAS flight in the package.
+* **[Missions]** Recon/KICAS contact-reporting menus are no longer rebuilt (removed and re-added) every poll tick, so F10 > Overlord Intel entries stay selectable while no new contacts are found.
 
 ## Features/Improvements
+* **[Missions]** Recon and KICAS flights now receive an Overlord check-in prompt when departing their JOIN point, a persistent F10 > Overlord Intel menu with a single shared check-in command per flight, and an acknowledgement to every occupied player. The shared Overlord frequency is assigned a radio preset channel ahead of nice-to-have presets (customized squadron presets and radios without preset support keep manual tuning), and generated metadata carries each reporting flight's JOIN position.
+* **[Missions]** Enemy sites that the campaign fog of war has not revealed no longer leak onto cockpit MFD threat displays (F/A-18 SA page, F-16 HSD, AH-64 TSD): their groups are generated hidden-on-MFD. Known sites keep their rings; live RWR warnings and F10 fog rules are unchanged.
 * **[Missions]** Recon and KICAS search routes now hold, join the package, enter the search box at the corner closest to the inbound route, fly the four corners clockwise with compass-labeled waypoints (Search Box NW/NE/SE/SW), and recover through the normal split, refuel and landing sequence. Escort, SEAD, SEAD Sweep and SEAD Escort flights can be added to KICAS packages (Escort and SEAD Sweep to Recon packages), and KICAS/Recon flights now default to the aircraft's Retribution CAS/SEAD payload when available.
 * **[Missions]** Add player-required Recon and KICAS search missions, explicit intelligence reporting, optional persistent campaign fog, and KICAS wingman clearance and civilian-collateral consequences.
 * **[Modding]** Added support for the CurrentHill Iran Military Assets pack: the Shahed-136 launcher, two IRGCN fast-attack craft, and a new `[CH] Iran 2020` faction, behind a New Game mods checkbox. (#886)

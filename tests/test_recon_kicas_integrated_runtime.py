@@ -12,6 +12,7 @@ from dcs.unit import Unit
 
 from game.ato import FlightType
 from game.ato.flight import Flight
+from game.ato.flightwaypointtype import FlightWaypointType
 from game.data.units import UnitClass
 from game.missiongenerator.aircraft.flightdata import FlightData
 from game.missiongenerator.luagenerator import LuaData
@@ -93,6 +94,12 @@ def generated_metadata_lua() -> str:
             flight_type=FlightType.KICAS,
             callsign="KICAS 1",
             package=SimpleNamespace(target=None),
+            waypoints=[
+                SimpleNamespace(
+                    waypoint_type=FlightWaypointType.JOIN,
+                    position=SimpleNamespace(x=4200, y=7300),
+                ),
+            ],
         ),
     )
     generator = ReportingMetadataGenerator(MissionData(flights=[flight]), unit_map)
@@ -108,6 +115,12 @@ def test_generated_metadata_flows_through_reporting_and_kicas(tmp_path: Path) ->
         pytest.skip("no Lua interpreter available for the integrated stub harness")
     metadata_path = tmp_path / "generated_metadata.lua"
     metadata_path.write_text(generated_metadata_lua(), encoding="utf-8")
+    # The production path must emit the flight's JOIN position so the runtime
+    # can prompt the check-in at departure; a flight without one (the runtime
+    # harness covers that case) omits both keys entirely.
+    metadata_text = metadata_path.read_text(encoding="utf-8")
+    assert 'joinX = "4200"' in metadata_text
+    assert 'joinZ = "7300"' in metadata_text
     result = subprocess.run(
         [lua, str(HARNESS), str(metadata_path), str(REPORTING), str(KICAS)],
         capture_output=True,

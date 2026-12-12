@@ -147,6 +147,18 @@ class Radio:
         """Returns an iterator over the usable frequencies of this radio."""
         return itertools.chain.from_iterable(rng.range() for rng in self.ranges)
 
+    def can_tune(self, frequency: RadioFrequency) -> bool:
+        """Returns True if the radio can tune the given frequency.
+
+        The frequency is tunable when it falls within one of the radio's
+        ranges and matches that range's modulation.
+        """
+        return any(
+            frequency.modulation == rng.modulation
+            and rng.minimum.hertz <= frequency.hertz < rng.maximum.hertz
+            for rng in self.ranges
+        )
+
     @property
     def last_channel(self) -> RadioFrequency:
         return self.ranges[-1].last_channel

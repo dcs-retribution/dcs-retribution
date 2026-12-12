@@ -86,6 +86,26 @@ class CommonRadioChannelAllocator(RadioChannelAllocator):
             flight.assign_channel(radio_id, next(channel_alloc), flight.arrival.atc)
 
         try:
+            # The shared Overlord (Recon/KICAS) frequency gets a preset channel
+            # ahead of the nice-to-have assignments, but only after every
+            # required preset above, so a nearly-full radio loses Overlord (or
+            # the tankers below it) before it loses ATC, AWACS, or JTAC.
+            # Aircraft with customized squadron presets or no preset support
+            # never receive one; the frequency stays available for manual
+            # tuning from the briefing and kneeboard. Aircraft whose inter-flight
+            # radio cannot tune the frequency (wrong band or modulation, or no
+            # inter-flight radio at all) do not consume a preset either, and the
+            # unspent channel stays available for the assignments below.
+            inter_flight_radio = flight.aircraft_type.inter_flight_radio
+            if (
+                mission_data.recon_kicas_frequency is not None
+                and inter_flight_radio is not None
+                and inter_flight_radio.can_tune(mission_data.recon_kicas_frequency)
+            ):
+                flight.assign_channel(
+                    radio_id, next(channel_alloc), mission_data.recon_kicas_frequency
+                )
+
             # TODO: Skip incompatible tankers.
             for tanker in mission_data.tankers:
                 flight.assign_channel(radio_id, next(channel_alloc), tanker.freq)

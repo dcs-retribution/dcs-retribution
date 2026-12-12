@@ -89,9 +89,11 @@ def test_visual_report_payload(harness_output: dict[str, Any]) -> None:
     assert "alive" not in units["SAM launcher A"]
     assert "health" not in units["SAM launcher A"]
 
-    # Submitted Site A is removed and not re-offered; other contacts remain.
-    remaining = harness_output["phase1"]["labels_after_resubmit_poll"]
-    assert all("SA-10" not in label for label in as_seq(remaining))
+    # Submitted Site A is removed and not re-offered; the shared check-in
+    # command and the never-submitted Site B report remain.
+    remaining = as_seq(harness_output["phase1"]["labels_after_resubmit_poll"])
+    assert remaining == ["Check in with Overlord", "Report contact: SA-8"]
+    assert harness_output["phase1"]["checkin_commands"] == 1
 
 
 def test_radar_and_ai_reports_payload(harness_output: dict[str, Any]) -> None:
@@ -117,15 +119,22 @@ def test_occupancy_loss_removes_menu_and_fires_hook(
     phase3 = harness_output["phase3"]
     assert phase3["root_removed"] is True
     assert as_seq(phase3["labels"]) == []
-    events = [callback["event"] for callback in harness_output["callbacks"]]
+    # Later phases occupy further flights (Recon 2-6), so assert the flight-42
+    # sequence against this flight's own callbacks.
+    events = [
+        callback["event"]
+        for callback in harness_output["callbacks"]
+        if callback["group"] == 42
+    ]
     assert events == ["resumed", "report", "report", "abandoned", "resumed"]
 
 
 def test_rejoin_reoffers_only_unsubmitted_sites(harness_output: dict[str, Any]) -> None:
-    labels = harness_output["phase4"]["labels"]
-    assert len(labels) == 1
-    label = labels[0] if isinstance(labels, list) else next(iter(labels.values()))
-    assert "SA-8" in label  # site B: never submitted, so still reportable
+    labels = as_seq(harness_output["phase4"]["labels"])
+    assert labels == ["Check in with Overlord", "Report contact: SA-8"]
+    # Checking in removes the shared command; the site B report stays.
+    after_checkin = as_seq(harness_output["phase4"]["labels_after_checkin"])
+    assert after_checkin == ["Report contact: SA-8"]
 
 
 def test_final_payload_and_targeted_sortie(harness_output: dict[str, Any]) -> None:
@@ -168,9 +177,174 @@ def test_final_payload_and_targeted_sortie(harness_output: dict[str, Any]) -> No
 def test_report_submissions_fire_callback_per_site(
     harness_output: dict[str, Any],
 ) -> None:
+    # Recon 5 checks in on early contact and later submits its own site A
+    # observation, so site A is reported twice (once per flight); site B stays
+    # unreported on purpose.
     report_sites = sorted(
         callback["site"]
         for callback in harness_output["callbacks"]
         if callback["event"] == "report"
     )
-    assert report_sites == sorted([SITE_A, SITE_C])
+    assert report_sites == sorted([SITE_A, SITE_A, SITE_C])
+
+
+def test_grounded_flight_gets_no_prompt_or_menu(
+    harness_output: dict[str, Any],
+) -> None:
+    phase0 = harness_output["phase0"]
+    assert phase0["messages"] == 0
+    assert as_seq(phase0["labels"]) == []
+    assert phase0["removals"] == 0
+
+
+def test_departure_prompt_fires_exactly_once(harness_output: dict[str, Any]) -> None:
+    phase2 = harness_output["phase2"]
+    # Message #1 is the site A submission ack, #2 the departure prompt; an
+    # identical follow-up poll must not add another prompt or churn the menu.
+    assert phase2["messages_after_repoll"] == 2
+    assert as_seq(phase2["labels_after_repoll"]) == as_seq(phase2["labels"])
+    assert phase2["removals_after_repoll"] == phase2["removals_after_prompt"]
+    assert phase2["checkin_commands"] == 1
+
+
+def test_checkin_acks_once_for_every_player(harness_output: dict[str, Any]) -> None:
+    phase4 = harness_output["phase4"]
+    # One shared command for the whole flight despite two occupied players.
+    assert phase4["checkin_commands"] == 1
+    assert phase4["messages_after_checkin"] == phase4["messages_before_checkin"] + 1
+    assert "checked in" in phase4["ack_text"]
+    assert sorted(as_seq(phase4["ack_units"])) == ["Recon 1-1", "Recon 1-2"]
+    # Duplicate invocation (stale menu entry, double click) does nothing.
+    assert phase4["messages_after_duplicate"] == phase4["messages_after_checkin"]
+
+
+def test_unchanged_polls_never_rebuild_flight_menu(
+    harness_output: dict[str, Any],
+) -> None:
+    phase1 = harness_output["phase1"]
+    assert phase1["removals_after_resubmit_poll"] == phase1["removals_after_submit"]
+    phase4 = harness_output["phase4"]
+    assert phase4["removals_after_unchanged_poll"] == phase4["removals_after_checkin"]
+
+
+def test_reports_persist_only_for_submitted_sites(
+    harness_output: dict[str, Any],
+) -> None:
+    reported = as_seq(harness_output["phase5"]["reported_sites"])
+    assert sorted(reported) == sorted([SITE_A, SITE_C])
+
+
+def test_stationary_join_members_at_different_distances_never_prompt(
+    harness_output: dict[str, Any],
+) -> None:
+    phase4b = harness_output["phase4b"]
+    # Per-unit closest-approach samples: with one flight-wide minimum the
+    # farther of two stationary occupied clients exceeds the nearer client's
+    # minimum plus the departure radius and prompts on the first airborne poll.
+    assert phase4b["stationary_messages"] == 0
+    assert as_seq(phase4b["labels"]) == []
+    assert phase4b["root_present"] is False
+
+
+def test_landed_unit_starts_fresh_and_never_arms_from_stale_minimum(
+    harness_output: dict[str, Any],
+) -> None:
+    phase4b = harness_output["phase4b"]
+    # Approaching within the arm distance, landing (which clears the unit's
+    # sample), then growing past the departure radius from a fresh distant
+    # minimum must not prompt.
+    assert phase4b["reland_messages"] == 0
+
+
+def test_armed_approach_then_departure_prompts_exactly_once(
+    harness_output: dict[str, Any],
+) -> None:
+    phase4c = harness_output["phase4c"]
+    assert phase4c["armed_prompts"] == 1
+    assert phase4c["armed_messages"] == 1
+
+
+def test_distant_join_growth_without_arming_never_prompts(
+    harness_output: dict[str, Any],
+) -> None:
+    phase4c = harness_output["phase4c"]
+    assert phase4c["distant_messages"] == 0
+    assert phase4c["distant_root_present"] is False
+
+
+def test_checked_in_flight_gets_no_departure_prompt(
+    harness_output: dict[str, Any],
+) -> None:
+    phase4d = harness_output["phase4d"]
+    # The flight checked in while still near JOIN; departing must not prompt it
+    # toward a check-in command that no longer exists.
+    assert phase4d["prompts_after_departure"] == 0
+
+
+def test_root_persists_after_last_report_submitted_while_occupied(
+    harness_output: dict[str, Any],
+) -> None:
+    phase4d = harness_output["phase4d"]
+    assert phase4d["root_after_contacts"] is True
+    assert phase4d["root_after_checkin"] is True
+    assert phase4d["root_after_submit"] is True
+    assert phase4d["root_after_repoll"] is True
+    # The last command disappears (menu empty) while the root itself stays.
+    assert as_seq(phase4d["labels_after_submit"]) == []
+    assert phase4d["removals_after_repoll"] == phase4d["removals_after_submit"]
+
+
+def test_root_persists_after_checkin_with_zero_reports(
+    harness_output: dict[str, Any],
+) -> None:
+    phase4e = harness_output["phase4e"]
+    assert phase4e["root_before_prompt"] is False
+    assert phase4e["root_after_prompt"] is True
+    assert phase4e["root_after_checkin"] is True
+    assert phase4e["root_after_repoll"] is True
+    assert as_seq(phase4e["labels_after_checkin"]) == []
+    assert phase4e["removals_after_repoll"] == phase4e["removals_after_checkin"]
+
+
+def test_vacated_slot_flown_by_ai_never_prompts(
+    harness_output: dict[str, Any],
+) -> None:
+    phase4f = harness_output["phase4f"]
+    # In multiplayer an unoccupied client slot keeps existing as an AI-flown
+    # aircraft: after the player leaves, the aircraft departing JOIN must not
+    # spend the flight's one-time prompt.
+    assert phase4f["vacated_messages"] == 0
+
+
+def test_abandonment_resets_join_minima_and_late_departure_still_prompts(
+    harness_output: dict[str, Any],
+) -> None:
+    phase4g = harness_output["phase4g"]
+    # Vacating every slot abandons the flight and resets the per-unit
+    # closest-approach minima, so reoccupying the slot samples fresh and never
+    # prompts off the stale armed minimum; a genuine armed departure after
+    # reoccupation still prompts exactly once.
+    assert phase4g["abandoned_event"] == "abandoned"
+    assert phase4g["abandoned_group"] == 60
+    assert phase4g["reoccupation_messages"] == 0
+    assert phase4g["late_prompts"] == 1
+    assert phase4g["root_after_prompt"] is True
+
+
+def test_scheduler_repeats_polls_through_scheduling_path(
+    harness_output: dict[str, Any],
+) -> None:
+    phase6 = harness_output["phase6"]
+    # The poll task registers with mist's repeat interval (due one interval
+    # after load) and fires once per interval: advancing three intervals runs
+    # three polls and leaves the task scheduled for the next one.
+    assert phase6["rep"] == 10
+    assert phase6["time"] == 110
+    assert phase6["poll_runs"] == 3
+    assert phase6["next_due"] == 140
+    assert phase6["next_rep"] == 10
+    # Repeated polls never re-prompt or churn menus; occupied roots persist.
+    assert phase6["messages"] == 0
+    assert phase6["removals"] == 0
+    assert phase6["root_63"] is True
+    assert phase6["root_64"] is True
