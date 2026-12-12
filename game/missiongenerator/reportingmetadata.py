@@ -36,7 +36,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 from uuid import UUID
-from typing import TYPE_CHECKING, Any, Final, cast
+from typing import TYPE_CHECKING, Final
 
 from game.ato import FlightType
 from game.data.units import UnitClass
@@ -247,12 +247,13 @@ class ReportingMetadataGenerator:
                 None,
             )
             if origin_flight is not None:
-                # DCS flight points expose altitude as `.alt` at runtime;
-                # pydcs types this position as the ground-point base class.
-                point = cast(Any, origin_flight.units[0].position)
-                root.add_key_value("audioOriginX", str(point.x))
-                root.add_key_value("audioOriginY", str(point.alt))
-                root.add_key_value("audioOriginZ", str(point.y))
+                # DCS world coordinates: X/Z are the map position, Y is
+                # altitude. pydcs FlyingUnit carries the assigned altitude.
+                aircraft = origin_flight.units[0]
+                position = aircraft.position
+                root.add_key_value("audioOriginX", str(position.x))
+                root.add_key_value("audioOriginY", str(aircraft.alt))
+                root.add_key_value("audioOriginZ", str(position.y))
 
         sites = root.add_item("Sites")
         for site in self.sites.values():
