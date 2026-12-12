@@ -6,7 +6,7 @@ recommended_player_faction: Blufor Late Cold War (80s)
 recommended_enemy_faction: Russia 1980
 description:
   <p><strong>Note -</strong> This campaign was designed for the F-4E Phantom II.
-  Every unit is stock DCS. Built on Starfire's Crossing the Rubicon. SAM sites from Carsten's Cold War Germany Framework.</p>
+  Every unit is stock DCS. Built on Starfire's Crossing the Rubicon. SAM sites from Carsten's Cold War Germany Framework and S3ntry's Germany CW Template.</p>
   <p>In the late summer of 1985, the Soviet Union called its autumn exercises early.
   Through August the Group of Soviet Forces in Germany moved out of its barracks
   around Weimar, Halle and Magdeburg, and Western intelligence watched the 8th Guards
@@ -43,8 +43,8 @@ settings:
   max_mission_range_planes: 250
   plugins:
     skynetiads: true
-# The border armies field mobile SA-6s. The fixed Hawk, SA-2 and S-60 sites
-# sit on the positions of Carsten's Cold War Germany Framework.
+# The border armies field mobile SA-6s. The drawn FIXED sites sit on the positions
+# of Carsten's Cold War Germany Framework and S3ntry's Germany CW Template.
 ground_forces:
   CF85-Obermehler-SA6: SA-6
   CF85-Erfurt-SA6: SA-6
