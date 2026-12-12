@@ -3,6 +3,7 @@
 import json
 import subprocess
 import sys
+from email.message import Message
 from pathlib import Path
 
 import pytest
@@ -32,8 +33,12 @@ CHANGELOG = """# Retribution v1.6.0
 """
 
 
-def lookup(tag: str) -> dict:
-    return {"tag_name": tag, "draft": False, "assets": [{"name": asset_name(tag)}]}
+def lookup(tag: str) -> dict[str, object]:
+    return {
+        "tag_name": tag,
+        "draft": False,
+        "assets": [{"name": asset_name(tag), "state": "uploaded", "size": 123}],
+    }
 
 
 def test_first_tag_and_unrelated_head_tag() -> None:
@@ -79,10 +84,19 @@ def test_unchanged_published_release_with_zip_skips() -> None:
     ],
 )
 def test_head_tag_without_complete_published_release_fails(
-    release: dict | None,
+    release: dict[str, object] | None,
 ) -> None:
     with pytest.raises(DevPrereleaseError, match="recover|draft"):
         decide(VERSION, ["v1.6.0-dev2"], ["v1.6.0-dev2"], lambda tag: release)
+
+
+@pytest.mark.parametrize("state,size", [("starter", 123), ("uploaded", 0)])
+def test_incomplete_upload_requires_recovery(state: str, size: int) -> None:
+    tag = "v1.6.0-dev2"
+    release = lookup(tag)
+    release["assets"] = [{"name": asset_name(tag), "state": state, "size": size}]
+    with pytest.raises(DevPrereleaseError, match="recover the asset"):
+        decide(VERSION, [tag], [tag], lambda _: release)
 
 
 def test_release_lookup_errors_are_not_absence() -> None:
@@ -91,13 +105,13 @@ def test_release_lookup_errors_are_not_absence() -> None:
 
     with patch(
         "scripts.dev_prerelease.urllib.request.urlopen",
-        side_effect=HTTPError("url", 503, "unavailable", {}, None),
+        side_effect=HTTPError("url", 503, "unavailable", Message(), None),
     ):
         with pytest.raises(DevPrereleaseError, match="HTTP 503"):
             published_release(REPO, "v1.6.0-dev2", "token")
     with patch(
         "scripts.dev_prerelease.urllib.request.urlopen",
-        side_effect=HTTPError("url", 404, "not found", {}, None),
+        side_effect=HTTPError("url", 404, "not found", Message(), None),
     ):
         assert published_release(REPO, "v1.6.0-dev2", "token") is None
 
@@ -137,7 +151,7 @@ def test_cli_reads_real_local_tags(tmp_path: Path) -> None:
     git("add", ".")
     git("commit", "-qm", "initial")
     git("tag", "v1.6.0-dev9")
-    git("tag", "v1.6.0-dev10")
+    git("tag", "v1.6.0-dev10", "HEAD^{tree}")
     (tmp_path / "next").write_text("next")
     git("add", ".")
     git("commit", "-qm", "next")

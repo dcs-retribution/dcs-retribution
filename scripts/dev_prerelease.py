@@ -101,7 +101,11 @@ def decide(
             )
         assets = release.get("assets")
         if not isinstance(assets, list) or not any(
-            isinstance(asset, dict) and asset.get("name") == asset_name(tag)
+            isinstance(asset, dict)
+            and asset.get("name") == asset_name(tag)
+            and asset.get("state") == "uploaded"
+            and type(asset.get("size")) is int
+            and asset["size"] > 0
             for asset in assets
         ):
             raise DevPrereleaseError(
@@ -183,18 +187,16 @@ def git(*args: str) -> str:
     return result.stdout.strip()
 
 
-def previous_preview_sha(tags: Sequence[str], version: Version, head_sha: str) -> str:
-    """Use a reachable earlier preview when one exists; never infer release history."""
-    for _, tag in sorted(numbered_tags(tags, version), reverse=True):
-        sha = git("rev-parse", "--verify", f"refs/tags/{tag}^{{commit}}")
-        result = subprocess.run(
-            ["git", "merge-base", "--is-ancestor", sha, head_sha], check=False
-        )
-        if result.returncode == 0:
-            return sha
-        if result.returncode != 1:
-            raise DevPrereleaseError(f"git merge-base failed for {tag}")
-    return ""
+def previous_preview_sha(version: Version, head_sha: str) -> str:
+    """Only tags on reachable commits can provide a comparison, regardless of numbering."""
+    reachable = git(
+        "tag", "--merged", head_sha, "--list", f"v{version}-dev*"
+    ).splitlines()
+    previews = numbered_tags(reachable, version)
+    if not previews:
+        return ""
+    _, tag = max(previews)
+    return git("rev-parse", "--verify", f"refs/tags/{tag}^{{commit}}")
 
 
 def published_release(repo: str, tag: str, token: str) -> dict | None:
@@ -261,9 +263,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 result = Decision(
                     **{
                         **asdict(result),
-                        "baseline_sha": previous_preview_sha(
-                            tags, version, args.head_sha
-                        ),
+                        "baseline_sha": previous_preview_sha(version, args.head_sha),
                     }
                 )
             print(json.dumps(asdict(result), indent=2))
