@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 from unittest.mock import MagicMock
 
 import pytest
@@ -27,11 +27,13 @@ from game.theater import (
     KICAS_SEARCH_AREA_SIZE,
     RECON_SEARCH_AREA_SIZE,
     SearchArea,
+    package_support_types,
 )
 from game.utils import Distance, knots, meters, nautical_miles
 
 if TYPE_CHECKING:
     from game.ato.flight import Flight
+    from game.ato.package import Package
 
 TERRAIN: Terrain = Caucasus()
 
@@ -407,12 +409,163 @@ def test_search_area_plan_is_a_timed_loiter_formation_patrol() -> None:
 
     assert plan.tot_for_waypoint(layout.join) == plan.join_time
     assert plan.tot_for_waypoint(layout.patrol_start) == plan.patrol_start_time
-    assert plan.tot_for_waypoint(layout.split) == plan.patrol_end_time
+    assert layout.split is not None
+    split_time = plan.tot_for_waypoint(layout.split)
+    assert split_time == plan.patrol_end_time + plan.travel_time_between_waypoints(
+        layout.patrol_end, layout.split
+    )
+    assert split_time > plan.patrol_end_time
     assert plan.depart_time_for_waypoint(layout.patrol_end) == plan.patrol_end_time
-    assert plan.mission_departure_time == plan.patrol_end_time
+    assert plan.mission_departure_time == split_time
     assert plan.mission_begin_on_station_time == plan.patrol_start_time
+
+
+def test_push_time_accounts_for_nav_detours() -> None:
+    # A nav dogleg between the hold and the join point takes longer than the
+    # direct hold-to-join distance; the hold must release early enough to fly
+    # the emitted legs.
+    area = _search_area()
+    _StubWaypointBuilder.nav_result = [
+        FlightWaypoint(
+            "NAV",
+            FlightWaypointType.NAV,
+            Point(3 * HALF_BOX, -3 * HALF_BOX, TERRAIN),
+        )
+    ]
+    flight = _flight_for(area, join=Point(-3 * HALF_BOX, 0.5 * HALF_BOX, TERRAIN))
+    flight.unit_type = SimpleNamespace(max_speed=knots(400))
+    flight.package.time_over_target = datetime(2026, 12, 12, 12, 0)
+    layout = _layout(flight)
+    assert layout.hold is not None
+    plan = SearchAreaFlightPlan(cast("Flight", flight), layout)
+
+    expected = plan.join_time
+    outbound = False
+    for previous, waypoint in plan.edges(until=layout.join):
+        if previous == layout.hold:
+            outbound = True
+        if outbound:
+            expected -= plan.travel_time_between_waypoints(previous, waypoint)
+    assert plan.push_time == expected
+    assert plan.push_time < plan.join_time - plan.travel_time_between_waypoints(
+        layout.hold, layout.join
+    )
 
 
 def test_kicas_geometry_is_smaller_and_closer_than_recon() -> None:
     assert KICAS_SEARCH_AREA_SIZE < RECON_SEARCH_AREA_SIZE
     assert KICAS_SEARCH_AREA_OFFSET < nautical_miles(120)
+
+
+class _MigratorWaypointBuilder:
+    def __init__(self, flight: object, targets: object = None) -> None:
+        pass
+
+    def join(self, position: Point) -> FlightWaypoint:
+        return FlightWaypoint("JOIN", FlightWaypointType.JOIN, position)
+
+    def split(self, position: Point) -> FlightWaypoint:
+        return FlightWaypoint("SPLIT", FlightWaypointType.SPLIT, position)
+
+    def refuel(self, position: Point) -> FlightWaypoint:
+        return FlightWaypoint("REFUEL", FlightWaypointType.REFUEL, position)
+
+
+def _legacy_layout(
+    monkeypatch: pytest.MonkeyPatch, with_waypoints: bool
+) -> tuple[SearchAreaLayout, SimpleNamespace]:
+    """A layout shaped like one restored from a pre-formation save.
+
+    The formation fields are absent from the instance entirely, as unpickling
+    an old save produces, rather than merely unset.
+    """
+    from game.migrator import Migrator
+
+    monkeypatch.setattr("game.migrator.WaypointBuilder", _MigratorWaypointBuilder)
+
+    area = _search_area()
+    join = Point(-3 * HALF_BOX, 0.5 * HALF_BOX, TERRAIN)
+    flight = _flight_for(area, join=join)
+    flight.flight_type = FlightType.RECON
+    layout = SearchAreaBuilder(cast("Flight", flight)).layout()
+    flight.flight_plan = SimpleNamespace(layout=layout)
+    del layout.hold
+    del layout.join
+    del layout.split
+    del layout.refuel
+    if not with_waypoints:
+        flight.package.waypoints = None
+    return layout, flight
+
+
+@pytest.mark.parametrize("with_waypoints", [True, False])
+def test_migrator_backfills_legacy_search_area_layouts(
+    monkeypatch: pytest.MonkeyPatch, with_waypoints: bool
+) -> None:
+    # Old saves hold search-area layouts without the formation fields; the
+    # migrator must backfill them without touching the missing join attribute
+    # first and without leaving the plan unable to iterate its waypoints.
+    from game.migrator import Migrator
+
+    layout, flight = _legacy_layout(monkeypatch, with_waypoints)
+
+    migrator = Migrator.__new__(Migrator)
+    migrator._update_flight_plan(cast("Flight", flight))  # noqa: SLF001
+
+    # The formation fields are not Optional in the type annotations, but
+    # restored legacy layouts genuinely may not have usable values.
+    join = cast("Any", layout.join)
+    split = cast("Any", layout.split)
+    refuel = cast("Any", layout.refuel)
+    if with_waypoints:
+        assert join is not None
+        assert split is not None
+        assert refuel is None  # Test air wing cannot auto-plan tankers.
+    else:
+        assert join is None
+        assert split is None
+        assert refuel is None
+    assert layout.hold is None
+    # The restored plan must still enumerate its waypoints and expose the
+    # formation timing used by escort integration.
+    assert len(list(layout.iter_waypoints())) > 0
+
+
+def test_package_support_types_gate_on_the_area_primary() -> None:
+    area = _search_area()
+    primary = SimpleNamespace(flight_type=FlightType.RECON)
+    escort = SimpleNamespace(flight_type=FlightType.ESCORT)
+    package: Any = SimpleNamespace(target=area, flights=[])
+
+    # Only the matching area role can start the package: no primary, no
+    # support choices.
+    assert package_support_types(package) == ()
+
+    package.flights = [primary]
+    assert package_support_types(package) == (FlightType.ESCORT, FlightType.SEAD_SWEEP)
+
+    # Deleting the primary leaves only the escort; support roles must lock
+    # again until the area role returns.
+    package.flights = [escort]
+    assert package_support_types(package) == ()
+
+    kicas_area = SearchArea(
+        "Box",
+        Point(0, 0, TERRAIN),
+        KICAS_SEARCH_AREA_SIZE,
+        KICAS_SEARCH_AREA_SIZE,
+        MagicMock(),
+        role=FlightType.KICAS,
+    )
+    package.target = kicas_area
+    package.flights = [SimpleNamespace(flight_type=FlightType.KICAS)]
+    assert package_support_types(package) == (
+        FlightType.ESCORT,
+        FlightType.SEAD,
+        FlightType.SEAD_SWEEP,
+        FlightType.SEAD_ESCORT,
+    )
+
+    # Non-search-area packages never get search-area support choices.
+    package.target = SimpleNamespace()
+    assert package_support_types(package) == ()

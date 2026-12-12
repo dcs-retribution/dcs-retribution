@@ -24,7 +24,11 @@ from game.ato.loadouts import Loadout
 from game.ato.package import Package
 from game.ato.starttype import StartType
 from game.squadrons.squadron import Squadron
-from game.theater import ControlPoint, OffMapSpawn, SearchArea, support_flight_types
+from game.theater import (
+    ControlPoint,
+    OffMapSpawn,
+    package_support_types,
+)
 from qt_ui.uiconstants import EVENT_ICONS
 from qt_ui.widgets.QFlightSizeSpinner import QFlightSizeSpinner
 from qt_ui.widgets.QLabeledWidget import QLabeledWidget
@@ -57,11 +61,9 @@ class QFlightCreator(QDialog):
         layout = QVBoxLayout()
 
         # Only the matching area role can start a package against a search
-        # area. Support flights may be added once the package has its primary
-        # flight.
-        extra_types: tuple[FlightType, ...] = ()
-        if self.package.flights and isinstance(self.package.target, SearchArea):
-            extra_types = support_flight_types(self.package.target.role)
+        # area, and support flights are offered only while that primary
+        # flight remains in the package.
+        extra_types: tuple[FlightType, ...] = package_support_types(self.package)
         self.task_selector = QFlightTypeComboBox(
             self.game.theater,
             package.target,

@@ -84,10 +84,19 @@ class SearchAreaFlightPlan(FormationFlightPlan, PatrollingFlightPlan[SearchAreaL
 
     @property
     def package_speed_waypoints(self) -> set[FlightWaypoint]:
-        return {self.layout.join, self.layout.split}
+        # Either waypoint may be missing on plans restored from old saves.
+        return {
+            waypoint
+            for waypoint in (self.layout.join, self.layout.split)
+            if waypoint is not None
+        }
 
     @property
     def join_time(self) -> datetime:
+        if self.layout.join is None:
+            # Degraded plans restored from old saves without package
+            # waypoints have no join leg to schedule.
+            return self.patrol_start_time
         travel_time = self.total_time_between_waypoints(
             self.layout.join, self.layout.patrol_start
         )
@@ -95,9 +104,30 @@ class SearchAreaFlightPlan(FormationFlightPlan, PatrollingFlightPlan[SearchAreaL
 
     @property
     def split_time(self) -> datetime:
-        # The flight leaves the box when the patrol ends, so the package (and
-        # its escorts) departs at the end of the on-station period.
-        return self.patrol_end_time
+        # The flight leaves the box when the patrol ends; the split time adds
+        # the travel from the last corner to the split point so the package
+        # (and its escorts) departs on a schedule it can actually meet.
+        if self.layout.split is None:
+            return self.patrol_end_time
+        return self.patrol_end_time + self.travel_time_between_waypoints(
+            self.layout.patrol_end, self.layout.split
+        )
+
+    @property
+    def push_time(self) -> datetime:
+        if self.layout.hold is None:
+            return self.join_time
+        # The hold releases in time to fly the legs the route actually
+        # emits between the hold and the join point; the nav route may
+        # dogleg, so sum the emitted legs rather than the direct distance.
+        hold_to_join = timedelta()
+        outbound = False
+        for previous, waypoint in self.edges(until=self.layout.join):
+            if previous == self.layout.hold:
+                outbound = True
+            if outbound:
+                hold_to_join += self.travel_time_between_waypoints(previous, waypoint)
+        return self.join_time - hold_to_join
 
     @property
     def mission_begin_on_station_time(self) -> datetime | None:

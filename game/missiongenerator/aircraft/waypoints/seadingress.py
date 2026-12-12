@@ -12,7 +12,7 @@ from dcs.task import (
 )
 
 from game.data.weapons import WeaponType
-from game.theater import TheaterGroundObject
+from game.theater import SearchArea, TheaterGroundObject
 from .pydcswaypointbuilder import PydcsWaypointBuilder
 
 
@@ -23,6 +23,15 @@ class SeadIngressBuilder(PydcsWaypointBuilder):
 
         target = self.package.target
         if not isinstance(target, TheaterGroundObject):
+            if isinstance(target, SearchArea):
+                # A search area derives no target groups, so SEAD support
+                # flights have nothing to task against at the ingress. Keep
+                # the defensive options for the flight through the box.
+                ecm_option = OptECMUsing(
+                    value=OptECMUsing.Values.UseIfDetectedLockByRadar
+                )
+                waypoint.tasks.append(ecm_option)
+                return
             logging.error(
                 "Unexpected target type for SEAD mission: %s",
                 target.__class__.__name__,

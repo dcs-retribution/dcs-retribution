@@ -9,6 +9,7 @@ from game.utils import Distance, nautical_miles
 from .missiontarget import MissionTarget
 
 if TYPE_CHECKING:
+    from game.ato.package import Package
     from game.coalition import Coalition
     from game.theater import ConflictTheater, FrontLine, Player
 
@@ -52,6 +53,21 @@ SUPPORT_ROLES: dict[FlightType, tuple[FlightType, ...]] = {
 def support_flight_types(role: FlightType) -> tuple[FlightType, ...]:
     """Support roles that may be added to a package for the given area role."""
     return SUPPORT_ROLES.get(role, ())
+
+
+def package_support_types(package: Package) -> tuple[FlightType, ...]:
+    """Support roles offered when adding flights to an existing package.
+
+    Offered only while the package still contains a flight matching the
+    area's role: only the matching area role can start the package, and
+    support roles are not offered once the primary flight is gone.
+    """
+    target = package.target
+    if not isinstance(target, SearchArea):
+        return ()
+    if not any(flight.flight_type == target.role for flight in package.flights):
+        return ()
+    return support_flight_types(target.role)
 
 
 def center_representable_on_terrain(theater: ConflictTheater, center: Point) -> bool:
