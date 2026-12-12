@@ -4,16 +4,30 @@ import logging
 import random
 from typing import Optional, TYPE_CHECKING
 
+from dcs.country import Country
+
 from game.squadrons import Squadron
 from game.squadrons.squadrondef import SquadronDef
 from .campaignairwingconfig import CampaignAirWingConfig, SquadronConfig
 from ..ato.flighttype import FlightType
 from ..dcs.aircrafttype import AircraftType
+from ..dcs.countries import country_with_name
 from ..theater import ControlPoint
 
 if TYPE_CHECKING:
     from game import Game
     from game.coalition import Coalition
+
+
+def config_country(config: SquadronConfig) -> Optional[Country]:
+    if config.country is None:
+        return None
+    try:
+        return country_with_name(config.country)
+    except KeyError as ex:
+        raise ValueError(
+            f"Squadron country {config.country!r} is not a DCS country name"
+        ) from ex
 
 
 class DefaultSquadronAssigner:
@@ -55,19 +69,42 @@ class DefaultSquadronAssigner:
                 )
                 self.air_wing.add_squadron(squadron)
 
+    def nation_preference(self, config: SquadronConfig) -> list[Country]:
+        pinned = config_country(config)
+        if pinned is not None:
+            return [pinned]
+        return self.coalition.faction.squadron_countries
+
+    def prefer_nations(
+        self, choices: list[SquadronDef], config: SquadronConfig
+    ) -> list[SquadronDef]:
+        """The choices from the first preferred nation that has any.
+
+        A pinned country allows only that nation. Otherwise, with no listed nation
+        available, every choice stays eligible.
+        """
+        nations = self.nation_preference(config)
+        for nation in nations:
+            matching = [s for s in choices if s.country.id == nation.id]
+            if matching:
+                return matching
+        if config.country is not None:
+            return []
+        return choices
+
     def find_squadron_for(
         self, config: SquadronConfig, control_point: ControlPoint
     ) -> Optional[SquadronDef]:
         for preferred_aircraft in config.aircraft:
             squadron_def = self.find_preferred_squadron(
-                preferred_aircraft, config.aircraft_type, config.primary, control_point
+                preferred_aircraft, config, control_point
             )
             if squadron_def is not None:
                 return squadron_def
 
         # If we didn't find any of the preferred types we should use any squadron
         # compatible with the primary task.
-        squadron_def = self.find_squadron_for_task(config.primary, control_point)
+        squadron_def = self.find_squadron_for_task(config, control_point)
         if squadron_def is not None:
             return squadron_def
 
@@ -80,10 +117,11 @@ class DefaultSquadronAssigner:
     def find_preferred_squadron(
         self,
         preferred_aircraft: str,
-        aircraft_type: Optional[str],
-        task: FlightType,
+        config: SquadronConfig,
         control_point: ControlPoint,
     ) -> Optional[SquadronDef]:
+        aircraft_type = config.aircraft_type
+        task = config.primary
         # Attempt to find a squadron with the name in the request.
         squadron_def = self.find_squadron_by_name(
             preferred_aircraft, task, control_point
@@ -106,7 +144,7 @@ class DefaultSquadronAssigner:
         if aircraft not in self.coalition.faction.all_aircrafts:
             return None
 
-        squadron_def = self.find_squadron_for_airframe(aircraft, task, control_point)
+        squadron_def = self.find_squadron_for_airframe(aircraft, config, control_point)
         if squadron_def is not None and (
             squadron_def.livery is not None or squadron_def.livery_set is not None
         ):
@@ -128,14 +166,18 @@ class DefaultSquadronAssigner:
         return squadron.operates_from(control_point) and squadron.capable_of(task)
 
     def find_squadron_for_airframe(
-        self, aircraft: AircraftType, task: FlightType, control_point: ControlPoint
+        self,
+        aircraft: AircraftType,
+        config: SquadronConfig,
+        control_point: ControlPoint,
     ) -> Optional[SquadronDef]:
         choices = []
         for squadron in self.air_wing.squadron_defs[aircraft]:
             if not squadron.claimed and self.squadron_compatible_with(
-                squadron, task, control_point
+                squadron, config.primary, control_point
             ):
                 choices.append(squadron)
+        choices = self.prefer_nations(choices, config)
         if choices:
             return random.choice(choices)
         return None
@@ -156,15 +198,17 @@ class DefaultSquadronAssigner:
         return None
 
     def find_squadron_for_task(
-        self, task: FlightType, control_point: ControlPoint
+        self, config: SquadronConfig, control_point: ControlPoint
     ) -> Optional[SquadronDef]:
-        for squadrons in self.air_wing.squadron_defs.values():
-            for squadron in squadrons:
-                if not squadron.claimed and self.squadron_compatible_with(
-                    squadron, task, control_point
-                ):
-                    return squadron
-        return None
+        choices = [
+            squadron
+            for squadrons in self.air_wing.squadron_defs.values()
+            for squadron in squadrons
+            if not squadron.claimed
+            and self.squadron_compatible_with(squadron, config.primary, control_point)
+        ]
+        choices = self.prefer_nations(choices, config)
+        return choices[0] if choices else None
 
     @staticmethod
     def override_squadron_defaults(
@@ -179,5 +223,8 @@ class DefaultSquadronAssigner:
             squadron_def.nickname = config.nickname
         if config.female_pilot_percentage is not None:
             squadron_def.female_pilot_percentage = config.female_pilot_percentage
+        country = config_country(config)
+        if country is not None:
+            squadron_def.country = country
 
         return squadron_def
