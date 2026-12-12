@@ -45,7 +45,7 @@ class SquadronDefGenerator:
         return SquadronDef(
             name=f"Squadron {next(self.count):03}",
             nickname=self.random_nickname(),
-            country=self.faction.country,
+            country=next(iter(self.faction.squadron_countries), self.faction.country),
             role="Flying Squadron",
             aircraft=aircraft,
             livery=None,

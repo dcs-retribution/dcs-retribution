@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
     QGroupBox,
     QFileDialog,
 )
+from dcs.countries import country_dict
 from dcs.mapping import Point
 
 from game import Game
@@ -42,6 +43,7 @@ from game.campaignloader.campaignairwingconfig import (
 )
 from game.coalition import Coalition
 from game.dcs.aircrafttype import AircraftType
+from game.dcs.countries import CJTF_PREFIX
 from game.persistency import airwing_dir
 from game.squadrons import AirWing, Pilot, Squadron
 from game.squadrons.squadrondef import SquadronDef
@@ -138,6 +140,33 @@ class SquadronBaseSelector(QComboBox):
             self.addItem("Select aircraft type first", None)
             self.setEnabled(False)
         self.update()
+
+
+class SquadronCountrySelector(QComboBox):
+    """The DCS country a squadron flies under: its radio voice and pilot names."""
+
+    def __init__(self, squadron: Squadron) -> None:
+        super().__init__()
+        self.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
+        self.setToolTip(
+            "The nation the squadron spawns under. Sets the radio voice and the "
+            "names of newly recruited pilots."
+        )
+        for country in sorted(
+            (country_type() for country_type in country_dict.values()),
+            key=lambda c: c.name,
+        ):
+            if not country.name.startswith(CJTF_PREFIX):
+                self.addItem(country.name, country)
+        self.select(squadron)
+
+    def select(self, squadron: Squadron) -> None:
+        index = self.findText(squadron.country.name)
+        if index < 0:
+            # CJTF or a mod country pydcs doesn't list.
+            self.insertItem(0, squadron.country.name, squadron.country)
+            index = 0
+        self.setCurrentIndex(index)
 
 
 class SquadronSizeSpinner(QSpinBox):
@@ -246,6 +275,10 @@ class SquadronConfigurationBox(QGroupBox):
         self.livery_selector = SquadronLiverySelector(squadron)
         left_column.addWidget(self.livery_selector)
 
+        left_column.addWidget(QLabel("Country:"))
+        self.country_selector = SquadronCountrySelector(squadron)
+        left_column.addWidget(self.country_selector)
+
         task_and_size_row = QHBoxLayout()
         left_column.addLayout(task_and_size_row)
 
@@ -327,6 +360,7 @@ class SquadronConfigurationBox(QGroupBox):
             self.livery_selector.setCurrentIndex(index)
             self.max_size_selector.setValue(self.squadron.max_size)
             self.base_selector.setCurrentText(self.squadron.location.name)
+            self.country_selector.select(self.squadron)
             self.player_list.setText(
                 "<br />".join(p.name for p in self.claim_players_from_squadron())
             )
@@ -357,6 +391,7 @@ class SquadronConfigurationBox(QGroupBox):
 
     def update_max_size(self) -> None:
         self.squadron.max_size = self.max_size_selector.value()
+        self.squadron.country = self.country_selector.currentData()
         self.parking_tracker.signal_change()
 
     def relocate_squadron(self) -> None:
@@ -870,6 +905,7 @@ class AirWingConfigurationDialog(QDialog):
                     "aircraft": [name],
                     "aircraft_type": s.aircraft.display_name,
                     "size": s.max_size,
+                    "country": s.country.name,
                 }
                 if squadrons.get(key):
                     squadrons[key].append(entry)
@@ -986,6 +1022,7 @@ class SquadronDefSelector(QComboBox):
                     squadron_name = squadron_def.name
                     if squadron_def.nickname:
                         squadron_name += " (" + squadron_def.nickname + ")"
+                    squadron_name += f" [{squadron_def.country.name}]"
                     self.addItem(squadron_name, squadron_def)
         self.setCurrentIndex(0)
 
