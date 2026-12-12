@@ -3,7 +3,7 @@ anyio==3.7.1
 asgiref==3.8.1
 atomicwrites==1.4.1
 attrs==25.3.0
-black==26.3.1
+black==26.5.1
 certifi==2025.1.31
 cfgv==3.4.0
 click==8.1.8
@@ -33,7 +33,7 @@ pluggy==1.5.0
 pre-commit==4.2.0
 pydantic==2.11.0b2
 pydantic-settings==2.8.1
-pydcs @ git+https://github.com/BradySox/pydcs@bc2aca742619d92c79667cd914c38498604b7d46
+pydcs @ git+https://github.com/BradySox/pydcs@c7ea9cc42f185a19b05574644d38fd5627c9c039
 pyinstaller==6.19.0
 pyinstaller-hooks-contrib==2026.0
 pyparsing==3.2.1
