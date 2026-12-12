@@ -243,6 +243,7 @@ class SquadronConfigurationBox(QGroupBox):
         )
 
         left_column.addWidget(QLabel("Livery:"))
+        self.left_column = left_column
         self.livery_selector = SquadronLiverySelector(squadron)
         left_column.addWidget(self.livery_selector)
 
@@ -323,8 +324,7 @@ class SquadronConfigurationBox(QGroupBox):
             self.name_edit.setText(self.squadron.name)
             self.nickname_edit.setText(self.squadron.nickname)
             self.primary_task_selector.setCurrentText(self.squadron.primary_task.value)
-            index = self.livery_selector.findText(self.squadron.livery)
-            self.livery_selector.setCurrentIndex(index)
+            self.rebuild_livery_selector()
             self.max_size_selector.setValue(self.squadron.max_size)
             self.base_selector.setCurrentText(self.squadron.location.name)
             self.player_list.setText(
@@ -420,6 +420,14 @@ class SquadronConfigurationBox(QGroupBox):
         self.bind_data()
         self.mission_types.replace_squadron(self.squadron)
         self.parking_tracker.signal_change()
+
+    def rebuild_livery_selector(self) -> None:
+        # The selector writes to the squadron it was built for, so a replaced
+        # squadron needs a new one.
+        new_selector = SquadronLiverySelector(self.squadron)
+        self.left_column.replaceWidget(self.livery_selector, new_selector)
+        self.livery_selector.deleteLater()
+        self.livery_selector = new_selector
 
     def reset_title(self) -> None:
         self.setTitle(f"{self.name_edit.text()} - {self.squadron.aircraft}")
