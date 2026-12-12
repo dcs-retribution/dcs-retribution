@@ -273,6 +273,12 @@ class Loadout:
         }
         for flight_type, names in legacy_names.items():
             loadout_names[flight_type].extend(names)
+        # KICAS defaults to the aircraft's Retribution CAS payload, and Recon
+        # to its Retribution SEAD payload. The exact requested preset is
+        # preferred when competing payloads exist; when the preset is absent
+        # the pre-existing fallback order below applies.
+        loadout_names[FlightType.KICAS].insert(0, "Retribution CAS")
+        loadout_names[FlightType.RECON].insert(0, "Retribution SEAD")
         # A SEAD escort typically does not need a different loadout than a regular
         # SEAD flight, so fall back to SEAD if needed.
         loadout_names[FlightType.SEAD_ESCORT].extend(loadout_names[FlightType.SEAD])

@@ -1,6 +1,7 @@
 # Retribution v1.6.0
 
 ## Features/Improvements
+* **[Missions]** Recon and KICAS search routes now hold, join the package, enter the search box at the corner closest to the inbound route, fly the four corners clockwise with compass-labeled waypoints (Search Box NW/NE/SE/SW), and recover through the normal split, refuel and landing sequence. Escort, SEAD, SEAD Sweep and SEAD Escort flights can be added to KICAS packages (Escort and SEAD Sweep to Recon packages), and KICAS/Recon flights now default to the aircraft's Retribution CAS/SEAD payload when available.
 * **[Missions]** Add player-required Recon and KICAS search missions, explicit intelligence reporting, optional persistent campaign fog, and KICAS wingman clearance and civilian-collateral consequences.
 * **[Modding]** Added support for the CurrentHill Iran Military Assets pack: the Shahed-136 launcher, two IRGCN fast-attack craft, and a new `[CH] Iran 2020` faction, behind a New Game mods checkbox. (#886)
 * **[Kneeboard]** Use a light-grey daytime kneeboard background instead of near-white, to avoid glare under HDR / Auto-HDR while staying readable in daylight.

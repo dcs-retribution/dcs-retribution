@@ -22,7 +22,7 @@ from game.theater import (
 )
 from game.theater.conflicttheater import ConflictTheater
 from game.theater.player import Player
-from game.theater.searcharea import manual_search_area
+from game.theater.searcharea import manual_search_area, support_flight_types
 from game.utils import Distance, nautical_miles
 
 TERRAIN: Terrain = Caucasus()
@@ -54,11 +54,13 @@ def _search_area(
 def _assert_north_aligned_rectangle(area: SearchArea, corners: list[Point]) -> None:
     half_width = area.width.meters / 2
     half_length = area.length.meters / 2
+    # Clockwise from the northeast: Point x runs north-south and y runs
+    # east-west, so the corners are NE, SE, SW, NW.
     expected = [
         (half_width, half_length),
-        (half_width, -half_length),
-        (-half_width, -half_length),
         (-half_width, half_length),
+        (-half_width, -half_length),
+        (half_width, -half_length),
     ]
     for corner, (dx, dy) in zip(corners, expected):
         assert corner.x == pytest.approx(area.position.x + dx)
@@ -109,6 +111,51 @@ def test_kicas_area_only_accepts_kicas_flights() -> None:
     area = _search_area(role=FlightType.KICAS)
     assert list(area.mission_types(Player.BLUE)) == [FlightType.KICAS]
     assert list(area.mission_types(Player.RED)) == [FlightType.KICAS]
+
+
+def test_corner_order_matches_actual_geography() -> None:
+    # Point x runs north-south and y runs east-west, so the clockwise compass
+    # names must come from the corners' real positions, not their indices.
+    area = _search_area()
+    corners = area.corners()
+    assert corners[0].x > area.position.x and corners[0].y > area.position.y  # NE
+    assert corners[1].x < area.position.x and corners[1].y > area.position.y  # SE
+    assert corners[2].x < area.position.x and corners[2].y < area.position.y  # SW
+    assert corners[3].x > area.position.x and corners[3].y < area.position.y  # NW
+
+
+def test_recon_packages_accept_escort_and_sead_sweep() -> None:
+    assert support_flight_types(FlightType.RECON) == (
+        FlightType.ESCORT,
+        FlightType.SEAD_SWEEP,
+    )
+
+
+def test_kicas_packages_accept_the_requested_support_flights() -> None:
+    assert support_flight_types(FlightType.KICAS) == (
+        FlightType.ESCORT,
+        FlightType.SEAD,
+        FlightType.SEAD_SWEEP,
+        FlightType.SEAD_ESCORT,
+    )
+
+
+def test_non_search_area_roles_have_no_support_flights() -> None:
+    assert support_flight_types(FlightType.CAS) == ()
+    assert support_flight_types(FlightType.BARCAP) == ()
+    assert support_flight_types(FlightType.ARMED_RECON) == ()
+
+
+def test_support_roles_are_not_target_eligible() -> None:
+    # Support flights are addable to existing packages only; the objective's
+    # mission types still restrict the package's primary role, and support
+    # roles must not become generally plannable against search areas.
+    area = _search_area(role=FlightType.KICAS)
+    types = list(area.mission_types(Player.BLUE))
+    assert FlightType.ESCORT not in types
+    assert FlightType.SEAD not in types
+    assert FlightType.SEAD_SWEEP not in types
+    assert FlightType.SEAD_ESCORT not in types
 
 
 def _frontline(

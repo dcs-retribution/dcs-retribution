@@ -1,5 +1,7 @@
 """Combo box for selecting a flight's task type."""
 
+from collections.abc import Iterable
+
 from PySide6.QtWidgets import QComboBox
 
 from game.ato.flighttype import FlightType
@@ -17,13 +19,20 @@ class QFlightTypeComboBox(QComboBox):
         target: MissionTarget,
         settings: Settings,
         is_ownfor: bool,
+        extra_types: Iterable[FlightType] = (),
     ) -> None:
         super().__init__()
         self.theater = theater
         self.target = target
-        for mission_type in self.target.mission_types(
-            for_player=Player.BLUE if is_ownfor else Player.RED
-        ):
+        mission_types = list(
+            self.target.mission_types(
+                for_player=Player.BLUE if is_ownfor else Player.RED
+            )
+        )
+        for mission_type in extra_types:
+            if mission_type not in mission_types:
+                mission_types.append(mission_type)
+        for mission_type in mission_types:
             if mission_type == FlightType.AIR_ASSAULT and not settings.plugin_option(
                 "ctld"
             ):

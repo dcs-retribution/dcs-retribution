@@ -10,5 +10,6 @@ from .searcharea import (
     RECON_SEARCH_AREA_OFFSET,
     RECON_SEARCH_AREA_SIZE,
     SearchArea,
+    support_flight_types,
 )
 from .theatergroundobject import SamGroundObject
