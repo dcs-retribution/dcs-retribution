@@ -43,6 +43,7 @@ from game.campaignloader.campaignairwingconfig import (
 )
 from game.coalition import Coalition
 from game.dcs.aircrafttype import AircraftType
+from game.dcs.countries import CJTF_PREFIX
 from game.persistency import airwing_dir
 from game.squadrons import AirWing, Pilot, Squadron
 from game.squadrons.squadrondef import SquadronDef
@@ -155,28 +156,17 @@ class SquadronCountrySelector(QComboBox):
             (country_type() for country_type in country_dict.values()),
             key=lambda c: c.name,
         ):
-            self.addItem(country.name, country)
-        self.squadron = squadron
-        self.set_squadron(squadron)
-        self.currentIndexChanged.connect(self.on_change)
+            if not country.name.startswith(CJTF_PREFIX):
+                self.addItem(country.name, country)
+        self.select(squadron)
 
-    def set_squadron(self, squadron: Squadron) -> None:
-        self.squadron = squadron
-        old_state = self.blockSignals(True)
-        try:
-            index = self.findText(squadron.country.name)
-            if index < 0:
-                # A mod country pydcs doesn't list.
-                self.insertItem(0, squadron.country.name, squadron.country)
-                index = 0
-            self.setCurrentIndex(index)
-        finally:
-            self.blockSignals(old_state)
-
-    def on_change(self) -> None:
-        country = self.currentData()
-        if country is not None:
-            self.squadron.country = country
+    def select(self, squadron: Squadron) -> None:
+        index = self.findText(squadron.country.name)
+        if index < 0:
+            # CJTF or a mod country pydcs doesn't list.
+            self.insertItem(0, squadron.country.name, squadron.country)
+            index = 0
+        self.setCurrentIndex(index)
 
 
 class SquadronSizeSpinner(QSpinBox):
@@ -368,9 +358,9 @@ class SquadronConfigurationBox(QGroupBox):
             self.primary_task_selector.setCurrentText(self.squadron.primary_task.value)
             index = self.livery_selector.findText(self.squadron.livery)
             self.livery_selector.setCurrentIndex(index)
-            self.country_selector.set_squadron(self.squadron)
             self.max_size_selector.setValue(self.squadron.max_size)
             self.base_selector.setCurrentText(self.squadron.location.name)
+            self.country_selector.select(self.squadron)
             self.player_list.setText(
                 "<br />".join(p.name for p in self.claim_players_from_squadron())
             )
@@ -401,6 +391,7 @@ class SquadronConfigurationBox(QGroupBox):
 
     def update_max_size(self) -> None:
         self.squadron.max_size = self.max_size_selector.value()
+        self.squadron.country = self.country_selector.currentData()
         self.parking_tracker.signal_change()
 
     def relocate_squadron(self) -> None:
