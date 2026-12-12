@@ -126,6 +126,22 @@ class GameUpdateEvents:
         self.updated_tgos.add(tgo)
         return self
 
+    def update_motorpools_at(self, *control_points: ControlPoint) -> GameUpdateEvents:
+        """Adds every authored motorpool TGO at the given control points.
+
+        Reconciliation happens on the game thread before these updates are
+        published; serialization only reads the resulting state. Because
+        :attr:`updated_tgos` is a set, repeated marks in one batch are
+        deduplicated.
+        """
+        from game.theater.theatergroundobject import MotorpoolGroundObject
+
+        for control_point in control_points:
+            for tgo in getattr(control_point, "ground_objects", []):
+                if isinstance(tgo, MotorpoolGroundObject):
+                    self.updated_tgos.add(tgo)
+        return self
+
     def update_control_point(self, control_point: ControlPoint) -> GameUpdateEvents:
         self.updated_control_points.add(control_point)
         return self
