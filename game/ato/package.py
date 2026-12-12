@@ -84,6 +84,9 @@ class Package(RadioFrequencyContainer):
             if (
                 isinstance(flight.flight_plan, FormationFlightPlan)
                 and flight.is_helo == is_helo
+                # Plans degraded by migration may have no formation
+                # waypoints; they impose no formation speed constraint.
+                and flight.flight_plan.package_speed_waypoints
             ):
                 speeds.append(flight.flight_plan.best_flight_formation_speed)
         if not speeds:

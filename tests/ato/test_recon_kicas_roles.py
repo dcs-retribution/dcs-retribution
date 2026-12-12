@@ -529,6 +529,28 @@ def test_migrator_backfills_legacy_search_area_layouts(
     # The restored plan must still enumerate its waypoints and expose the
     # formation timing used by escort integration.
     assert len(list(layout.iter_waypoints())) > 0
+    # Even the degraded no-waypoints state must survive scheduling: the
+    # flight imposes no formation-speed constraint on its package and its
+    # own legs remain measurable.
+    from game.ato.flight import Flight
+    from game.ato.flightplans.searcharea import SearchAreaFlightPlan
+    from game.ato.package import Package
+    from game.db import Database
+
+    flight.unit_type = SimpleNamespace(max_speed=knots(400))
+    flight.flight_plan = SearchAreaFlightPlan(cast("Flight", flight), layout)
+    area = flight.package.target
+    real_package = Package(area, Database[Flight]())
+    real_package.flights = [cast("Flight", flight)]
+    flight.package = real_package
+    plan = flight.flight_plan
+    assert plan.travel_time_between_waypoints(
+        layout.patrol_start, layout.patrol_corners[0]
+    ) > timedelta(0)
+    if with_waypoints:
+        assert real_package.formation_speed(False) is not None
+    else:
+        assert real_package.formation_speed(False) is None
 
 
 def test_package_support_types_gate_on_the_area_primary() -> None:
