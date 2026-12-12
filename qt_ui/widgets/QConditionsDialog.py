@@ -5,7 +5,7 @@ from PySide6.QtWidgets import QDialog, QVBoxLayout, QHBoxLayout, QPushButton
 from dcs.weather import Wind
 
 from game.sim import GameUpdateEvents
-from game.utils import knots
+from game.utils import knots, mps
 from game.weather.clouds import Clouds
 from game.weather.wind import WindConditions
 from qt_ui.widgets.conditions.QAtmosphereAdjustmentWidget import (
@@ -66,6 +66,7 @@ class QConditionsDialog(QDialog):
         sim.game_loop.sim.time = qdt
 
         game = sim.game_loop.game
+        old_start = game.conditions.start_time
         game.date = qdt.date() - timedelta(days=game.turn // 4)
         game.conditions.start_time = qdt
         self.time_turn.set_current_turn(game.turn, game.conditions)
@@ -90,33 +91,48 @@ class QConditionsDialog(QDialog):
             preset=preset,
         )
 
+        # Air, wind and fog rolled for the old type and season are kept only while
+        # the type and date are unchanged; otherwise unedited values use the new roll.
+        weather_changed = (
+            type(old_weather) is not new_weather_type or old_start.date() != qdt.date()
+        )
+
         def _kts_to_mps(kts: int) -> float:
             return round(knots(kts).meters_per_second, 1)
 
-        # Without this the rebuilt weather object above would hand back a freshly
-        # generated random wind, discarding the one the forecast panel showed.
         wa = self.weather_adjuster
-        new_weather.wind = WindConditions(
-            at_0m=Wind(
-                speed=_kts_to_mps(wa.wind_gl_speed.value()),
-                direction=wa.wind_gl_dir.value(),
-            ),
-            at_2000m=Wind(
-                speed=_kts_to_mps(wa.wind_fl08_speed.value()),
-                direction=wa.wind_fl08_dir.value(),
-            ),
-            at_8000m=Wind(
-                speed=_kts_to_mps(wa.wind_fl26_speed.value()),
-                direction=wa.wind_fl26_dir.value(),
-            ),
+        old_wind = old_weather.wind
+        layers = [
+            (wa.wind_gl_speed, wa.wind_gl_dir, old_wind.at_0m),
+            (wa.wind_fl08_speed, wa.wind_fl08_dir, old_wind.at_2000m),
+            (wa.wind_fl26_speed, wa.wind_fl26_dir, old_wind.at_8000m),
+        ]
+        wind_edited = any(
+            speed.value() != round(mps(wind.speed or 0).knots)
+            or direction.value() != (wind.direction or 0)
+            for speed, direction, wind in layers
         )
+        if wind_edited or not weather_changed:
+            # Without this the rebuilt weather object above would hand back a
+            # freshly generated random wind, discarding the one the panel showed.
+            winds = [
+                Wind(speed=_kts_to_mps(speed.value()), direction=direction.value())
+                for speed, direction, _ in layers
+            ]
+            new_weather.wind = WindConditions(
+                at_0m=winds[0], at_2000m=winds[1], at_8000m=winds[2]
+            )
 
-        # The rebuilt weather object also rolls fresh air and fog. Keep the turn's
-        # own unless edited.
         atmosphere = self.atmosphere_adjuster
-        new_weather.atmospheric = atmosphere.atmospheric(old_weather.atmospheric)
-        new_weather.fog = atmosphere.fog(old_weather.fog)
-        new_weather.dust = atmosphere.dust(old_weather.dust)
+        if not weather_changed:
+            new_weather.atmospheric = atmosphere.atmospheric(old_weather.atmospheric)
+            new_weather.fog = atmosphere.fog(old_weather.fog)
+            new_weather.dust = atmosphere.dust(old_weather.dust)
+        else:
+            new_weather.atmospheric = atmosphere.atmospheric(new_weather.atmospheric)
+            if atmosphere.visibility_edited():
+                new_weather.fog = atmosphere.fog(None)
+                new_weather.dust = atmosphere.dust(None)
 
         self.weather.conditions.weather = new_weather
 
@@ -125,8 +141,16 @@ class QConditionsDialog(QDialog):
         if game.turn > 0 and current_time is not None and current_time != qdt:
             # Re-time the planned packages onto the new mission start. Re-planning
             # the turn here discarded every hand-built package.
-            delta = qdt - current_time
+            delta = qdt - old_start
             game.blue.ato.shift_time(delta)
             game.red.ato.shift_time(delta)
-            sim.sim_update.emit(GameUpdateEvents())
+            if sim.started:
+                # Flights already hold absolute start times once the sim has run;
+                # restart it from the new mission start.
+                sim.set_game(game)
+            events = GameUpdateEvents()
+            for ato in (game.blue.ato, game.red.ato):
+                for package in ato.packages:
+                    events.update_flights_in_package(package)
+            sim.sim_update.emit(events)
         self.accept()

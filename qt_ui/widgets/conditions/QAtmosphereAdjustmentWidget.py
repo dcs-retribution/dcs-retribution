@@ -128,6 +128,8 @@ class QAtmosphereAdjustmentWidget(QWidget):
 
         self._show_temperature()
         self._show_qnh()
+        self._initial_fog = self.fog_enabled.isChecked()
+        self._initial_dust = self.dust_enabled.isChecked()
         self._initial = (
             self.turbulence.currentText(),
             self.fog_visibility.value(),
@@ -223,6 +225,18 @@ class QAtmosphereAdjustmentWidget(QWidget):
                 self.turbulence.currentText()
             ]
         return result
+
+    def visibility_edited(self) -> bool:
+        if self.auto_fog:
+            return False
+        _, visibility, thickness, dust_visibility = self._initial
+        return (
+            self.fog_enabled.isChecked() != self._initial_fog
+            or self.dust_enabled.isChecked() != self._initial_dust
+            or self.fog_visibility.value() != visibility
+            or self.fog_thickness.value() != thickness
+            or self.dust_visibility.value() != dust_visibility
+        )
 
     def fog(self, original: Optional[Fog]) -> Optional[Fog]:
         if self.auto_fog:
