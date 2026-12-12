@@ -10,7 +10,7 @@ from uuid import UUID, uuid4
 
 from game.debriefing import UNKNOWN_UNIT_TYPE
 from game.game import Game
-from game.intel import IntelStore, SiteHealth
+from game.intel import IntelStore, SiteHealth, SiteObservation, UnitObservation
 from game.sim.missionresultsprocessor import MissionResultsProcessor
 
 from tests.test_debriefing_recon_reports import SITE_A, make_debriefing
@@ -154,6 +154,31 @@ def test_destroyed_tombstone_survives_same_debrief_sortie_and_later_refresh() ->
     assert processor.game.intel.known_site(SITE_A) is not None
 
 
+def test_partial_dead_observation_with_unseen_sibling_is_not_destroyed() -> None:
+    processor = make_processor(turn=1)
+    processor.game.intel.report_site(
+        SITE_A,
+        SiteObservation(
+            position=(1.5, 2.5),
+            units=(
+                UnitObservation(100, "SA-10", alive=None),
+                UnitObservation(101, "SA-10", alive=None),
+            ),
+        ),
+        turn=1,
+    )
+    processor.game.turn = 2
+    debriefing = make_debriefing(
+        recon_payload([site_report([unit("Site A radar", alive=False)])])
+    )
+    processor.commit_recon_reporting(debriefing)
+
+    site = processor.game.intel.known_site(SITE_A)
+    assert site is not None
+    assert site.health is SiteHealth.UNKNOWN
+    assert not site.is_destroyed
+
+
 def test_partial_dead_observation_with_unseen_survivor_expires() -> None:
     processor = make_processor(turn=2)
     debriefing = make_debriefing(
@@ -169,7 +194,7 @@ def test_partial_dead_observation_with_unseen_survivor_expires() -> None:
     assert processor.game.intel.known_site(SITE_A) is None
 
 
-def test_unknown_alive_unit_is_omitted_not_fabricated() -> None:
+def test_unknown_alive_unit_is_preserved_as_unknown_not_fabricated() -> None:
     processor = make_processor(turn=2)
     debriefing = make_debriefing(
         recon_payload(
@@ -187,15 +212,43 @@ def test_unknown_alive_unit_is_omitted_not_fabricated() -> None:
 
     site = processor.game.intel.known_site(SITE_A)
     assert site is not None
-    # Only the definite observation is stored; the unknown-alive unit was
-    # neither assumed alive nor assumed dead, so partial deaths cannot prove
-    # whole-site destruction.
-    assert [u.unit_id for u in site.units] == [101]
-    assert all(u.unit_id != 100 for u in site.units)
-    assert site.health is SiteHealth.DESTROYED
+    # Both units are retained; the unobserved liveness remains unknown, so a
+    # definite death plus unknown unit cannot establish site health.
+    assert [u.unit_id for u in site.units] == [100, 101]
+    assert site.units[0].alive is None
+    assert site.units[0].health_fraction == 0.5
+    assert site.units[0].observed_turn == 2
+    assert site.units[1].alive is False
+    assert site.health is SiteHealth.UNKNOWN
     assert not site.is_destroyed
     processor.game.intel.expire_stale(6)
     assert processor.game.intel.known_site(SITE_A) is None
+
+
+def test_newer_unknown_alive_keeps_previous_liveness_and_observed_turn() -> None:
+    processor = make_processor(turn=5)
+    first = make_debriefing(
+        recon_payload(
+            [site_report([unit("Site A radar", alive=True, unit_type="SA-10")])]
+        )
+    )
+    processor.commit_recon_reporting(first)
+
+    processor.game.turn = 6
+    second = make_debriefing(
+        recon_payload(
+            [site_report([unit("Site A radar", health=0.4, unit_type="SA-10")])]
+        )
+    )
+    processor.commit_recon_reporting(second)
+
+    site = processor.game.intel.known_site(SITE_A)
+    assert site is not None
+    assert len(site.units) == 1
+    assert site.units[0].alive is True
+    assert site.units[0].health_fraction == 0.4
+    assert site.units[0].observed_turn == 6
+    assert site.health is SiteHealth.INTACT
 
 
 def test_unknown_type_keeps_previously_reported_type() -> None:
@@ -245,6 +298,119 @@ def test_sortie_of_unknown_site_never_discovers() -> None:
     assert processor.game.intel.known_site(SITE_A) is None
 
 
+def test_sortie_confirms_destruction_for_complete_assigned_roster() -> None:
+    processor = make_processor(turn=2)
+    processor.game.intel.report_site(
+        SITE_A,
+        SiteObservation(
+            position=(1.5, 2.5),
+            units=(
+                UnitObservation(100, "SA-10", alive=True),
+                UnitObservation(101, "SA-10", alive=True),
+            ),
+        ),
+        turn=2,
+    )
+
+    processor.game.turn = 5
+    executed = make_debriefing(
+        recon_payload(
+            [],
+            sorties=[
+                {
+                    "group": "Strike 2",
+                    "site": str(SITE_A),
+                    "units": [
+                        unit("Site A radar", alive=False),
+                        unit("Site A launcher", alive=False),
+                    ],
+                }
+            ],
+        )
+    )
+    processor.commit_recon_reporting(executed)
+
+    site = processor.game.intel.known_site(SITE_A)
+    assert site is not None
+    assert site.is_destroyed
+    assert site.health is SiteHealth.DESTROYED
+    assert site.destroyed_turn == 5
+
+
+def test_discovery_turn_destruction_keeps_reported_roster_on_replay() -> None:
+    processor = make_processor(turn=5)
+    debriefing = make_debriefing(
+        recon_payload(
+            [
+                site_report(
+                    [
+                        unit("Site A radar", alive=True),
+                        unit("Site A launcher", alive=True),
+                    ]
+                )
+            ],
+            sorties=[
+                {
+                    "group": "Strike 2",
+                    "site": str(SITE_A),
+                    "units": [
+                        unit("Site A radar", alive=False),
+                        unit("Site A launcher", alive=False),
+                        unit("Site A unseen", alive=False),
+                    ],
+                }
+            ],
+        ),
+        include_unseen=True,
+    )
+
+    processor.commit_recon_reporting(debriefing)
+
+    site = processor.game.intel.known_site(SITE_A)
+    assert site is not None
+    assert site.is_destroyed
+    assert site.destroyed_turn == 5
+    assert {observed.unit_id for observed in site.units} == {100, 101}
+
+    processor.commit_recon_reporting(debriefing)
+
+    site = processor.game.intel.known_site(SITE_A)
+    assert site is not None
+    assert site.is_destroyed
+    assert site.destroyed_turn == 5
+    assert {observed.unit_id for observed in site.units} == {100, 101}
+
+
+def test_previously_known_site_report_and_sortie_refreshes_sibling() -> None:
+    processor = make_processor(turn=2)
+    processor.commit_recon_reporting(
+        make_debriefing(
+            recon_payload([site_report([unit("Site A radar", alive=True)])])
+        )
+    )
+    processor.game.turn = 5
+    combined = make_debriefing(
+        recon_payload(
+            [site_report([unit("Site A radar", alive=True)])],
+            sorties=[
+                {
+                    "group": "Recon 1",
+                    "site": str(SITE_A),
+                    "units": [
+                        unit("Site A radar", alive=True),
+                        unit("Site A launcher", alive=True),
+                    ],
+                }
+            ],
+        )
+    )
+    processor.commit_recon_reporting(combined)
+    site = processor.game.intel.known_site(SITE_A)
+    assert site is not None
+    assert site.discovered_turn == 2
+    assert {unit.unit_id for unit in site.units} == {100, 101}
+
+
 def test_sortie_refreshes_known_site_with_end_state() -> None:
     processor = make_processor(turn=2)
     discovery = make_debriefing(
@@ -276,14 +442,14 @@ def test_sortie_refreshes_known_site_with_end_state() -> None:
     assert site.last_refreshed_turn == 5
     assert site.position == (9.0, 8.0)
     assert site.units[0].alive is False
-    assert site.health is SiteHealth.DESTROYED
+    assert site.health is SiteHealth.DAMAGED
+    assert not site.is_destroyed
     # Refresh, not rediscovery: the original discovery turn is retained.
     assert site.discovered_turn == 2
 
 
-def test_sortie_without_telemetry_restates_snapshot() -> None:
-    """A minimal sortie record (old runtime payload) refreshes freshness only:
-    the held snapshot survives instead of being erased by empty units."""
+def test_sortie_without_telemetry_does_not_restate_unit_observation_dates() -> None:
+    """A minimal sortie refreshes site freshness without re-dating old units."""
     processor = make_processor(turn=2)
     discovery = make_debriefing(
         recon_payload(
@@ -309,7 +475,7 @@ def test_sortie_without_telemetry_restates_snapshot() -> None:
     assert site.units[0].alive is True
     assert site.units[0].health_fraction == 0.6
     assert site.units[0].unit_type == "SA-10"
-    assert site.units[0].observed_turn == 5
+    assert site.units[0].observed_turn == 2
     assert site.position == (1.5, 2.5)
 
 

@@ -40,7 +40,7 @@ class FlightJs(BaseModel):
             position = flight.position().latlng()
         waypoints = None
         if with_waypoints:
-            waypoints = waypoints_for_flight(flight)
+            waypoints = waypoints_for_flight(flight, flight.coalition.game) or None
         if flight.blue.is_blue:
             blue = True
         else:

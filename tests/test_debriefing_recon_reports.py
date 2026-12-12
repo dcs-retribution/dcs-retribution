@@ -26,11 +26,15 @@ SITE_A = uuid4()
 SITE_B = uuid4()
 
 
-def make_unit_map() -> UnitMap:
+def make_unit_map(include_unseen: bool = False) -> UnitMap:
     """Two sites: site A has two units, site B has one. Unit ids 100+."""
     unit_map = UnitMap()
     sites = (
-        (SITE_A, ("Site A radar", "Site A launcher")),
+        (
+            SITE_A,
+            ("Site A radar", "Site A launcher")
+            + (("Site A unseen",) if include_unseen else ()),
+        ),
         (SITE_B, ("Site B radar",)),
     )
     for site_id, unit_names in sites:
@@ -50,10 +54,12 @@ def make_unit_map() -> UnitMap:
     return unit_map
 
 
-def make_debriefing(payload: dict[str, Any]) -> Debriefing:
+def make_debriefing(
+    payload: dict[str, Any], include_unseen: bool = False
+) -> Debriefing:
     """A Debriefing carrying the given recon payload, built without the heavy
     __init__: recon accessors only read state_data and unit_map."""
-    unit_map = make_unit_map()
+    unit_map = make_unit_map(include_unseen)
     debriefing = Debriefing.__new__(Debriefing)
     debriefing.state_data = StateData.from_json(
         {"mission_ended": True, **payload}, unit_map

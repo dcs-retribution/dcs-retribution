@@ -743,9 +743,29 @@ def test_unknown_enemy_fob_is_hidden_and_range_route_is_404(
         moveable=False,
         ground_objects=[non_building, structure],
     )
-    game.theater.find_control_point_by_id = lambda _id: fob
+    neutral_fob = SimpleNamespace(
+        id=uuid4(),
+        name="neutral fob",
+        captured=Player.NEUTRAL,
+        is_fob=True,
+        moveable=False,
+        ground_objects=[],
+        position=Point(2000.0, 3000.0, cast(Any, None)),
+        target_position=None,
+        sidc=lambda: _control_point(Player.NEUTRAL).sidc(),
+    )
+    game.theater.controlpoints = [fob, neutral_fob]
+    game.theater.find_control_point_by_id = lambda cp_id: {
+        fob.id: fob,
+        neutral_fob.id: neutral_fob,
+    }.get(cp_id)
 
     assert ControlPointJs.for_control_point_in_game(cast(Any, fob), game) is None
+    from game.server.controlpoints.routes import get_control_point, list_control_points
+
+    assert [cp.id for cp in list_control_points(game)] == [neutral_fob.id]
+    assert get_control_point(neutral_fob.id, game).name == "neutral fob"
+    assert ControlPointJs.all_in_game(game)[0].id == neutral_fob.id
     from game.server.controlpoints.routes import destination_in_range
 
     with pytest.raises(HTTPException) as exc:

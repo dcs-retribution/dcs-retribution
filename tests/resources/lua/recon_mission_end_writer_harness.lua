@@ -45,6 +45,8 @@ local recon_player = unit("Recon 1-1")
 local recon_wingman = unit("Recon 1-2", 1100)
 local radar = unit("SAM radar A")
 local launcher = unit("SAM launcher A", 1200)
+-- Assigned to this site, but too far from the reporting flight to be spotted.
+unit("SAM unseen A", 20000)
 recon_player._player = "Pilot"
 
 Unit = { getByName = function(name) return units[name] end }
@@ -96,6 +98,7 @@ dcsRetribution = {
             uuid = SITE, x = "1000", z = "1000", units = {
                 { name = "SAM radar A", id = "101", type = "SA-10", sam = "true" },
                 { name = "SAM launcher A", id = "102", type = "SA-10 TEL", sam = "false" },
+                { name = "SAM unseen A", id = "103", type = "SA-10 TEL", sam = "false" },
             },
         }},
         Flights = {{
@@ -129,6 +132,11 @@ recon_player._in_air = true
 send({ id = world.event.S_EVENT_TAKEOFF, initiator = recon_player })
 recon_reporting.poll()
 assert(report_command, "report menu command was not offered")
+-- The alternate scenario preserves the spotted identity even when the DCS
+-- object vanishes before the player acknowledges the contact.
+if arg[5] == "disappeared" then
+    units[radar._name] = nil
+end
 report_command.callback()
 
 -- End-state changes happen after submission, with no intervening runtime poll.

@@ -48,6 +48,8 @@ class UnculledZoneJs(BaseModel):
 
     @staticmethod
     def from_game(game: Game) -> list[UnculledZoneJs]:
+        if fog.fog_enabled(game):
+            return []
         return [
             UnculledZoneJs(
                 position=zone.latlng(),

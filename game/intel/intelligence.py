@@ -61,7 +61,7 @@ class UnitObservation:
 
     unit_id: int
     unit_type: str
-    alive: bool = True
+    alive: Optional[bool] = True
     health_fraction: Optional[float] = None
 
     def __post_init__(self) -> None:
@@ -95,9 +95,10 @@ class UnitIntel:
 
     unit_id: int
     unit_type: str
-    alive: bool
+    alive: Optional[bool]
     health_fraction: Optional[float]
     observed_turn: int
+    alive_observed_turn: Optional[int] = None
 
 
 @dataclass(frozen=True)
@@ -123,12 +124,14 @@ class SiteIntel:
 
     @property
     def health(self) -> SiteHealth:
+        if self.is_destroyed:
+            return SiteHealth.DESTROYED
         if not self.units:
             return SiteHealth.UNKNOWN
-        alive = [unit for unit in self.units if unit.alive]
-        if not alive:
-            return SiteHealth.DESTROYED
-        if len(alive) < len(self.units):
+        alive = [unit.alive for unit in self.units]
+        if any(state is None for state in alive):
+            return SiteHealth.UNKNOWN
+        if any(state is False for state in alive):
             return SiteHealth.DAMAGED
         return SiteHealth.INTACT
 
@@ -221,6 +224,16 @@ class IntelStore:
         The refresh stamp saturates at ``max`` so late or repeated results for
         an older turn cannot make knowledge appear fresher.
         """
+        if existing is not None and turn < existing.last_refreshed_turn:
+            return existing
+        if (
+            existing is not None
+            and existing.destroyed_turn == turn
+            and observation.confirmed_destroyed is False
+        ):
+            # Once destruction is confirmed, contradictory reports from the
+            # same turn cannot replace either the marker or its unit evidence.
+            return existing
         if existing is None:
             discovered_turn = turn
             last_refreshed_turn = turn
@@ -228,19 +241,89 @@ class IntelStore:
             discovered_turn = existing.discovered_turn
             last_refreshed_turn = max(existing.last_refreshed_turn, turn)
 
-        units = tuple(
-            UnitIntel(
+        # A report may cover only part of a site. Keep each omitted unit's
+        # last evidence and date, while replacing evidence only for IDs covered
+        # by this observation. Within one turn, a replay cannot overwrite newer
+        # evidence with an older snapshot.
+        revived_after_destruction = (
+            existing is not None
+            and existing.destroyed_turn is not None
+            and turn > existing.destroyed_turn
+            and any(unit.alive is True for unit in observation.units)
+        )
+        prior_units = (
+            {unit.unit_id: unit for unit in existing.units}
+            if existing is not None and not revived_after_destruction
+            else {}
+        )
+        units_by_id = dict(prior_units)
+        for unit in observation.units:
+            prior = prior_units.get(unit.unit_id)
+            prior_alive_observed_turn = (
+                getattr(prior, "alive_observed_turn", None)
+                if prior is not None
+                else None
+            )
+            if (
+                prior is not None
+                and "alive_observed_turn" not in vars(prior)
+                and prior.alive is not None
+            ):
+                # Older saves predate the liveness-specific date. Their
+                # observed_turn is the best available date for definite state.
+                prior_alive_observed_turn = prior.observed_turn
+            if prior is not None and prior.observed_turn > turn:
+                continue
+            if (
+                prior is not None
+                and prior_alive_observed_turn == turn
+                and prior.alive is False
+                and unit.alive is True
+            ):
+                # A same-turn replay cannot reverse definite per-unit death.
+                continue
+            observed_turn = (
+                max(prior.observed_turn, turn) if prior is not None else turn
+            )
+            alive = unit.alive
+            health_fraction = unit.health_fraction
+            if prior is not None:
+                if unit.alive is None and health_fraction is None:
+                    # No measurement for this unit: retain its last complete
+                    # evidence and date rather than recording an empty report.
+                    alive = prior.alive
+                    health_fraction = prior.health_fraction
+                else:
+                    if alive is None:
+                        alive = prior.alive
+                    if unit.alive is False and health_fraction is None:
+                        # A definite new death has no current health sample; an
+                        # earlier fraction must not be presented as current.
+                        health_fraction = None
+            has_unit_telemetry = (
+                unit.alive is not None or unit.health_fraction is not None
+            )
+            units_by_id[unit.unit_id] = UnitIntel(
                 unit_id=unit.unit_id,
                 unit_type=unit.unit_type,
-                alive=unit.alive,
-                health_fraction=unit.health_fraction,
-                observed_turn=last_refreshed_turn,
+                alive=alive,
+                health_fraction=health_fraction,
+                observed_turn=(
+                    observed_turn
+                    if has_unit_telemetry or prior is None
+                    else prior.observed_turn
+                ),
+                alive_observed_turn=(
+                    turn if unit.alive is not None else prior_alive_observed_turn
+                ),
             )
-            for unit in observation.units
-        )
+        units = tuple(units_by_id.values())
         if observation.confirmed_destroyed:
             destroyed_turn: Optional[int] = last_refreshed_turn
-        elif any(unit.alive is True for unit in observation.units):
+        elif revived_after_destruction or (
+            (existing is None or not existing.is_destroyed)
+            and any(unit.alive is True for unit in observation.units)
+        ):
             destroyed_turn = None
         else:
             destroyed_turn = existing.destroyed_turn if existing is not None else None

@@ -4,7 +4,7 @@ from dcs.mapping import LatLng, Point
 from fastapi import APIRouter, Depends, HTTPException, status
 from starlette.responses import Response
 
-from game import Game
+from game import Game, fog
 from game.ato import Flight
 from game.ato.flightwaypoint import FlightWaypoint
 from game.ato.flightwaypointtype import FlightWaypointType
@@ -17,7 +17,12 @@ from game.utils import meters
 router: APIRouter = APIRouter(prefix="/waypoints")
 
 
-def waypoints_for_flight(flight: Flight) -> list[FlightWaypointJs]:
+def waypoints_for_flight(
+    flight: Flight, game: Game | None = None
+) -> list[FlightWaypointJs]:
+    if game is not None and not fog.flight_route_visible(game, flight):
+        return []
+
     departure = FlightWaypointJs.for_waypoint(
         FlightWaypoint(
             "TAKEOFF",
@@ -43,7 +48,7 @@ def waypoints_for_flight(flight: Flight) -> list[FlightWaypointJs]:
 def all_waypoints_for_flight(
     flight_id: UUID, game: Game = Depends(GameContext.require)
 ) -> list[FlightWaypointJs]:
-    return waypoints_for_flight(game.db.flights.get(flight_id))
+    return waypoints_for_flight(game.db.flights.get(flight_id), game)
 
 
 @router.post(

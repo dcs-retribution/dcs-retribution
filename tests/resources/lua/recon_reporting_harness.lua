@@ -70,7 +70,7 @@ local function make_unit(name, opts)
         _in_air = false,
     }
     function unit:isExist()
-        return true
+        return self._exists ~= false
     end
     function unit:getPoint()
         return self._point
@@ -380,17 +380,30 @@ assert(string.find(phase1.labels[1], "SA-10 TEL", 1, true) ~= nil,
     "visual identification should collect all visible unit types, got: " .. tostring(phase1.labels[1]))
 assert(string.find(phase1.labels[1], "unknown", 1, true) == nil,
     "visually identified site should not label its units unknown")
+-- One observed site unit disappears after contact but before submission. Its
+-- identity must remain in the report without invented liveness or health.
+launcher_unit._exists = false
 phase1.submitted_label = submit("SA-10")
 assert(phase1.submitted_label ~= nil, "visual site submit failed")
 local report_callback = callbacks[2]
 assert(report_callback.observed["SAM radar A"] == true)
 assert(report_callback.observed["SAM launcher A"] == true)
+-- Later phases exercise periodic and mission-end live sampling independently.
+launcher_unit._exists = true
 assert(report_callback.identified["SAM radar A"] == true)
 assert(report_callback.identified["SAM launcher A"] == true)
 assert(report_callback.observed["SAM radar B"] == nil, "unseen sibling/site leaked to report")
 assert(#messages == 1, "expected one acknowledgment message")
 assert(dirty_state == true, "submission must dirty the state")
 phase1.export = recon_reporting.export()
+local submitted_units = phase1.export.reports[1].units
+local disappeared_launcher
+for _, unit in pairs(submitted_units) do
+    if unit.name == "SAM launcher A" then disappeared_launcher = unit end
+end
+assert(disappeared_launcher ~= nil, "disappeared spotted unit identity was dropped")
+assert(disappeared_launcher.alive == nil and disappeared_launcher.health == nil,
+    "disappeared unit must not gain fabricated liveness or health")
 
 -- Site A must not be re-offered after submission.
 recon_reporting.poll()

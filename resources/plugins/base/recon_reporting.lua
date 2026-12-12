@@ -511,13 +511,15 @@ function recon_reporting.submit_report(group_id, site_uuid)
     local observed = {}
     local identified = {}
     for unit_name in pairs(flight.contacts[site_uuid] or {}) do
-        if unit_by_name(unit_name) then
-            observed[unit_name] = true
-            identified[unit_name] = flight.identified[unit_name] == true
-            report.observed[unit_name] = true
-            if identified[unit_name] then
-                report.identified[unit_name] = true
-            end
+        -- Contacts are recorded when observed, so retain their identity even if
+        -- the DCS object disappeared before submission. snapshot_site_units
+        -- leaves liveness and health unknown without current telemetry or death
+        -- evidence; the campaign still validates name and assigned site.
+        observed[unit_name] = true
+        identified[unit_name] = flight.identified[unit_name] == true
+        report.observed[unit_name] = true
+        if identified[unit_name] then
+            report.identified[unit_name] = true
         end
     end
     report.units = snapshot_site_units(site_uuid, report.identified, report.observed)

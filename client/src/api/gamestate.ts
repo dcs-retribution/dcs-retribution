@@ -4,9 +4,11 @@ import backend from "./backend";
 import { Game } from "./liberationApi";
 
 let latestGameStateRequest = 0;
+let invalidateUntilGameLoaded = false;
 
 export function unloadGameState(dispatch: AppDispatch) {
   latestGameStateRequest += 1;
+  invalidateUntilGameLoaded = false;
   dispatch(gameUnloaded());
 }
 
@@ -15,6 +17,9 @@ export default function reloadGameState(
   ignoreRecenter: boolean = false,
   invalidateOnFailure: boolean = false
 ) {
+  if (invalidateOnFailure) {
+    invalidateUntilGameLoaded = true;
+  }
   const request = ++latestGameStateRequest;
   backend
     .get("/game")
@@ -31,7 +36,7 @@ export default function reloadGameState(
         return;
       }
       if (response === undefined) {
-        if (invalidateOnFailure) {
+        if (invalidateUntilGameLoaded) {
           dispatch(gameUnloaded());
         }
         return;
@@ -44,6 +49,7 @@ export default function reloadGameState(
       if (ignoreRecenter) {
         game.map_center = undefined;
       }
+      invalidateUntilGameLoaded = false;
       dispatch(gameLoaded(game));
     });
 }

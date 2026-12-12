@@ -85,8 +85,9 @@ def test_visual_report_payload(harness_output: dict[str, Any]) -> None:
     # Health is sampled from live units only, normalized [0, 1].
     assert units["SAM radar A"]["alive"] is True
     assert units["SAM radar A"]["health"] == 1.0
-    assert units["SAM launcher A"]["alive"] is True
-    assert units["SAM launcher A"]["health"] == 0.4
+    assert units["SAM launcher A"]["type"] == "SA-10 TEL"
+    assert "alive" not in units["SAM launcher A"]
+    assert "health" not in units["SAM launcher A"]
 
     # Submitted Site A is removed and not re-offered; other contacts remain.
     remaining = harness_output["phase1"]["labels_after_resubmit_poll"]
