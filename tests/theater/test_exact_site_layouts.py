@@ -401,9 +401,8 @@ def test_layout_extras_never_stand_on_a_drawn_unit(game: Any) -> None:
     sam = SimpleNamespace(units=[radar, launcher, on_radar])
     extras = SimpleNamespace(units=[clear, on_clear])
     lone = SimpleNamespace(units=[unit(195)])
-    go = SimpleNamespace(name="site", groups=[sam, extras, lone])
+    go: Any = SimpleNamespace(name="site", groups=[sam, extras, lone])
     _clear_overlapping_extras(go, {id(radar), id(launcher)})
     assert sam.units == [radar, launcher]
     assert extras.units == [clear]
     assert go.groups == [sam, extras]
-
