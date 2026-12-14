@@ -1,6 +1,7 @@
 # Retribution v1.6.0
 
 ## Bugfixes
+* **[Missions]** Fixed Recon/KICAS Overlord F10 menus and check-in prompts never appearing for player slots whose generated DCS unit names contain double quotes (e.g. coordinate-bearing search-area callsigns): emitted Lua now preserves unit names exactly instead of replacing quotes with apostrophes, so the reporting runtime can find the player's aircraft.
 * **[Missions]** Fixed mission generation failing with `'Point' object has no attribute 'alt'` when Taking Off with a player Recon or KICAS flight in the package.
 * **[Missions]** Recon/KICAS contact-reporting menus are no longer rebuilt (removed and re-added) every poll tick, so F10 > Overlord Intel entries stay selectable while no new contacts are found.
 

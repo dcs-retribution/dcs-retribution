@@ -18,7 +18,7 @@ from game.plugins import LuaPluginManager
 from game.theater import TheaterGroundObject
 from game.theater.iadsnetwork.iadsrole import IadsRole
 from game.unitmap import UnitMap
-from game.utils import escape_string_for_lua
+from game.utils import lua_string_literal
 from .missiondata import MissionData
 from .collateralmetadata import CollateralMetadataGenerator
 from .reportingmetadata import ReportingMetadataGenerator
@@ -373,9 +373,9 @@ class LuaValue:
     def serialize(self) -> str:
         serialized_value = self.key + " = " if self.key else ""
         if isinstance(self.value, str):
-            serialized_value += f'"{escape_string_for_lua(self.value)}"'
+            serialized_value += lua_string_literal(self.value)
         else:
-            escaped_values = [f'"{escape_string_for_lua(v)}"' for v in self.value]
+            escaped_values = [lua_string_literal(v) for v in self.value]
             serialized_value += "{" + ", ".join(escaped_values) + "}"
         return serialized_value
 

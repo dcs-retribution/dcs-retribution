@@ -93,7 +93,7 @@ from game.theater.theatergroundobject import (
 )
 from game.theater.theatergroup import SceneryUnit, IadsGroundGroup
 from game.unitmap import UnitMap
-from game.utils import Heading, feet, knots, mps
+from game.utils import Heading, feet, knots, lua_string_literal, mps
 
 if TYPE_CHECKING:
     from game import Game
@@ -544,7 +544,8 @@ class GroundObjectGenerator:
         t = TriggerOnce(Event.NoEvent, f"MapObjectIsDead Trigger {trigger_zone.id}")
         t.add_condition(MapObjectIsDead(trigger_zone.id))
         script_string = String(
-            f'dead_events[#dead_events + 1] = "{trigger_zone.name}"\ndirty_state = true'
+            f"dead_events[#dead_events + 1] = "
+            f"{lua_string_literal(trigger_zone.name)}\ndirty_state = true"
         )
         t.actions.append(DoScript(script_string))
         self.m.triggerrules.triggers.append(t)

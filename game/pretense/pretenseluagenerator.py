@@ -25,7 +25,7 @@ from game.plugins import LuaPluginManager
 from game.pretense.pretenseflightgroupspawner import PretenseNameGenerator
 from game.pretense.pretensetgogenerator import PretenseGroundObjectGenerator
 from game.theater import Airfield, OffMapSpawn, Player
-from game.utils import escape_string_for_lua
+from game.utils import lua_string_literal
 from pydcs_extensions import (
     IRON_DOME_LN,
     DAVID_SLING_LN,
@@ -1847,9 +1847,9 @@ class LuaValue:
     def serialize(self) -> str:
         serialized_value = self.key + " = " if self.key else ""
         if isinstance(self.value, str):
-            serialized_value += f'"{escape_string_for_lua(self.value)}"'
+            serialized_value += lua_string_literal(self.value)
         else:
-            escaped_values = [f'"{escape_string_for_lua(v)}"' for v in self.value]
+            escaped_values = [lua_string_literal(v) for v in self.value]
             serialized_value += "{" + ", ".join(escaped_values) + "}"
         return serialized_value
 

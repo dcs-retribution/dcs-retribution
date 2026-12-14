@@ -475,6 +475,29 @@ def dcs_to_shapely_point(point: Point) -> ShapelyPoint:
     return ShapelyPoint(point.x, point.y)
 
 
+def lua_string_literal(value: str) -> str:
+    """Render a string as a lossless Lua double-quoted literal.
+
+    Preserves the exact input characters (quotes, backslashes and control
+    characters included) so values that must match DCS runtime identities,
+    such as unit names, round-trip without alteration. Used only at Lua
+    source emission boundaries; callers that store DCS names keep using
+    :func:`escape_string_for_lua`.
+    """
+    escaped = (
+        value.replace("\\", "\\\\")
+        .replace('"', '\\"')
+        .replace("\n", "\\n")
+        .replace("\r", "\\r")
+        .replace("\t", "\\t")
+    )
+    # Other ASCII control characters become \ddd decimal escapes.
+    escaped = "".join(
+        ch if ch >= " " or ch in "\a\b\f\v" else f"\\{ord(ch):03d}" for ch in escaped
+    )
+    return f'"{escaped}"'
+
+
 def escape_string_for_lua(value: str) -> str:
     """Escapes special characters from a string.
     This prevents scripting errors in lua scripts"""
