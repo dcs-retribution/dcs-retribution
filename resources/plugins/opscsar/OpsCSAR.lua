@@ -241,6 +241,21 @@ local function opscsar_main()
         -- survivor came from. A full helicopter returns without adding an
         -- entry, so entry presence -- not the return value -- decides.
         local pickup_unit = my._PickupUnit
+
+        -- The DCS runtime id of a live unit, or nil. Ids differ between a
+        -- destroyed helicopter and a same-name replacement, which a name
+        -- lookup cannot tell apart.
+        local function dcs_runtime_unit_id(name)
+            local ok, id = pcall(function()
+                local unit = Unit.getByName(name)
+                if unit ~= nil and unit:isExist() then
+                    return unit:getID()
+                end
+                return nil
+            end)
+            return ok and id or nil
+        end
+
         function my:_PickupUnit(heli_unit, pilot_name, wounded_group, name, ...)
             local heli_name = heli_unit and heli_unit:GetName() or nil
             local result = pickup_unit(self, heli_unit, pilot_name, wounded_group, name, ...)
@@ -249,7 +264,13 @@ local function opscsar_main()
                 local entry = manifest and manifest[name]
                 local source_aircraft = entry and entry.originalUnit
                 if source_aircraft and ejectees_by_unit[source_aircraft] then
-                    boarders_by_uuid[name] = source_aircraft
+                    boarders_by_uuid[name] = {
+                        aircraft = source_aircraft,
+                        heli_name = heli_name,
+                        -- Identity of the helicopter that actually loaded
+                        -- them; a same-name replacement has a different id.
+                        heli_id = dcs_runtime_unit_id(heli_name),
+                    }
                     opscsar_log(
                         "Survivor group " .. tostring(name) .. " came from "
                         .. tostring(source_aircraft) .. "; will attribute on delivery."
@@ -274,8 +295,24 @@ local function opscsar_main()
                 local manifest = heli_name and self.inTransitGroups[heli_name]
                 if manifest then
                     for group_name, _entry in pairs(manifest) do
-                        if boarders_by_uuid[group_name] then
-                            table.insert(pending, group_name)
+                        local boarder = boarders_by_uuid[group_name]
+                        if boarder then
+                            -- A replacement wearing the same name has a
+                            -- different runtime id; the helicopter that
+                            -- actually loaded these passengers was lost with
+                            -- them, so their attribution is dropped instead
+                            -- of being credited to the replacement.
+                            if boarder.heli_id ~= nil
+                                and boarder.heli_id ~= dcs_runtime_unit_id(heli_name) then
+                                boarders_by_uuid[group_name] = nil
+                                opscsar_log(
+                                    "Not attributing " .. tostring(group_name)
+                                    .. " to " .. tostring(heli_name)
+                                    .. ": that helicopter was lost and replaced."
+                                )
+                            else
+                                table.insert(pending, group_name)
+                            end
                         end
                     end
                 end
@@ -289,8 +326,9 @@ local function opscsar_main()
                         -- (they were never a preplaced downed pilot), so only
                         -- the detail is exported; the Python side joins it to
                         -- the ejection log by aircraft name.
-                        local unit_name = boarders_by_uuid[group_name]
+                        local boarder = boarders_by_uuid[group_name]
                         boarders_by_uuid[group_name] = nil
+                        local unit_name = boarder and boarder.aircraft
                         if unit_name and ejectees_by_unit[unit_name] then
                             table.insert(csar_rescued_details, {
                                 uuid = group_name,
