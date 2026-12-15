@@ -19,7 +19,12 @@ from game.missiongenerator.aircraft.waypoints.csarpickup import (
     HOVER_DURATION_SECONDS,
 )
 from game.missiongenerator.csargenerator import EMBARK_ZONE_RADIUS
+from game.missiongenerator.csarbeacon import (
+    alloc_survivor_beacon_frequency,
+    survivor_beacon_frequency_hertz,
+)
 from game.plugins import LuaPluginManager
+from game.radio.radios import RadioRegistry
 from game.theater import TheaterGroundObject
 from game.theater.iadsnetwork.iadsrole import IadsRole
 from game.utils import escape_string_for_lua
@@ -35,10 +40,12 @@ class LuaGenerator:
         game: Game,
         mission: Mission,
         mission_data: MissionData,
+        radio_registry: RadioRegistry,
     ) -> None:
         self.game = game
         self.mission = mission
         self.mission_data = mission_data
+        self.radio_registry = radio_registry
         self.plugin_scripts: list[str] = []
 
     def generate(self) -> None:
@@ -367,6 +374,18 @@ class LuaGenerator:
                 if pilot_group is None:
                     # CsarGenerator skipped it (CSAR disabled for this side).
                     continue
+                # One clear ADF channel per survivor, >10 kHz from every terrain
+                # beacon and already-reserved mission frequency. Chosen at
+                # generation time so preplaced survivors have plannable
+                # assignments; the reservation also blocks later flights and any
+                # dynamically spawned survivor from landing nearby. None means
+                # the band is exhausted: OpsCSAR.lua emits no beacon and the
+                # survivor stays recoverable without an advertised frequency.
+                beacon = alloc_survivor_beacon_frequency(
+                    self.game, self.radio_registry.allocated_channels
+                )
+                if beacon is not None:
+                    self.radio_registry.reserve(beacon)
                 item = downed_object.add_item()
                 item.add_key_value("id", str(downed.id))
                 item.add_key_value("x", str(downed.position.x))
@@ -387,6 +406,11 @@ class LuaGenerator:
                 item.add_key_value(
                     "hoverExtraction",
                     "true" if downed.needs_hover_extraction(settings) else "false",
+                )
+                # The clear ADF channel chosen above, in Hz. 0 means no clear
+                # channel: no beacon is emitted and no frequency is advertised.
+                item.add_key_value(
+                    "beaconHertz", str(survivor_beacon_frequency_hertz(beacon))
                 )
 
         rescue_types = csar_object.get_or_create_item("rescueTypes")
