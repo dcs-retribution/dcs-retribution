@@ -1150,11 +1150,14 @@ def test_delivered_same_turn_ejectee_goes_to_recovery_not_back_on_the_map() -> N
     itself is still lost."""
     pilot = Pilot("Escort Driver")
     pilot.player = True
+    unit = "Downed pilot: X Escort|2|10|F-15C| Pilot #2"
     loss = MagicMock()
     loss.pilot = pilot
     debriefing = MagicMock()
+    debriefing.state_data.rescued_pilot_ids = ["33333333-3333-3333-3333-333333333333"]
+    debriefing.state_data.ejections = {unit: (1.0, 2.0)}
     debriefing.state_data.rescued_ejectees = {
-        "33333333-3333-3333-3333-333333333333": "Escort|2|10|F-15C| Pilot #2"
+        "33333333-3333-3333-3333-333333333333": unit
     }
     debriefing.unit_map.flight.return_value = SimpleNamespace(
         flight=MagicMock(), pilot=pilot
@@ -1179,17 +1182,39 @@ def test_delivered_same_turn_ejectee_goes_to_recovery_not_back_on_the_map() -> N
 def test_delivered_ejectee_from_unknown_flight_is_ignored() -> None:
     """An unresolvable unit name must not resolve or crash; the aircraft loss
     still runs its normal course."""
+    unit = "Not In This Mission|2|1|F-15C| Pilot #1"
     debriefing = MagicMock()
+    debriefing.state_data.rescued_pilot_ids = ["33333333-3333-3333-3333-333333333333"]
+    debriefing.state_data.ejections = {unit: (1.0, 2.0)}
     debriefing.state_data.rescued_ejectees = {
-        "33333333-3333-3333-3333-333333333333": "Not In This Mission|2|1|F-15C| Pilot #1"
+        "33333333-3333-3333-3333-333333333333": unit
     }
     debriefing.unit_map.flight.return_value = None
     game = MagicMock()
     delivered = MissionResultsProcessor(game).commit_csar_results(debriefing)
     assert delivered == set()
-    debriefing.unit_map.flight.assert_called_once_with(
-        "Not In This Mission|2|1|F-15C| Pilot #1"
+    debriefing.unit_map.flight.assert_called_once_with(unit)
+
+
+def test_unconfirmed_rescue_detail_does_not_settle_a_pilot() -> None:
+    """A detail naming a crewed aircraft that never ejected and was never
+    reported rescued must not bench its pilot. Corrupt or mismatched imports
+    change nothing on their own."""
+    pilot = Pilot("Stayed Home")
+    unit = "Returned Safely|2|3|F-15C| Pilot #1"
+    debriefing = MagicMock()
+    debriefing.state_data.rescued_pilot_ids = []
+    debriefing.state_data.ejections = {}
+    debriefing.state_data.rescued_ejectees = {
+        "33333333-3333-3333-3333-333333333333": unit
+    }
+    debriefing.unit_map.flight.return_value = SimpleNamespace(
+        flight=MagicMock(), pilot=pilot
     )
+    game = MagicMock()
+    delivered = MissionResultsProcessor(game).commit_csar_results(debriefing)
+    assert delivered == set()
+    debriefing.unit_map.flight.assert_not_called()
 
 
 # ---------------------------------------------------------------------------

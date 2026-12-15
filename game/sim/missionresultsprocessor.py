@@ -160,9 +160,33 @@ class MissionResultsProcessor:
 
         Keyed by ``id(pilot)`` (the same identity the ejection positions use),
         because Pilot is an unhashable dataclass.
+
+        A detail is trusted only when the state also reports that UUID rescued
+        AND records an ejection for that aircraft. A detail alone cannot bench a
+        pilot whose aircraft returned safely.
         """
+        rescued_ids = {
+            uuid_str.lower() for uuid_str in debriefing.state_data.rescued_pilot_ids
+        }
+        ejected_units = set(debriefing.state_data.ejections)
         delivered: set[int] = set()
         for _uuid_str, ejectee_unit in debriefing.state_data.rescued_ejectees.items():
+            if _uuid_str.lower() not in rescued_ids:
+                logging.warning(
+                    "Rescue detail for %s names %s, but that pilot was never "
+                    "reported rescued; ignoring the detail.",
+                    _uuid_str,
+                    ejectee_unit,
+                )
+                continue
+            if ejectee_unit not in ejected_units:
+                logging.warning(
+                    "Rescue detail for %s names %s, which did not eject this "
+                    "mission; ignoring the detail.",
+                    _uuid_str,
+                    ejectee_unit,
+                )
+                continue
             entry = debriefing.unit_map.flight(ejectee_unit)
             if entry is None or entry.pilot is None:
                 logging.warning(

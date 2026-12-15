@@ -79420,9 +79420,9 @@ else
 distancetext=string.format("%.1fkm",_distance/1000.0)
 end
 if _value.frequency==0 or self.CreateRadioBeacons==false then
-table.insert(_csarList,{dist=_distance,msg=string.format("%s at %s - %s ",_value.desc,_coordinatesText,suppress_distance and""or distancetext)})
+table.insert(_csarList,{dist=_distance,msg=string.format("%s at %s%s",_value.desc,_coordinatesText,suppress_distance and""or(" - "..distancetext))})
 else
-table.insert(_csarList,{dist=_distance,msg=string.format("%s at %s - %.2f KHz ADF - %s ",_value.desc,_coordinatesText,_value.frequency/1000,suppress_distance and""or distancetext)})
+table.insert(_csarList,{dist=_distance,msg=string.format("%s at %s - %.2f KHz ADF%s",_value.desc,_coordinatesText,_value.frequency/1000,suppress_distance and""or(" - "..distancetext))})
 end
 end
 end
