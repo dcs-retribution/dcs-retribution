@@ -242,19 +242,33 @@ local function opscsar_main()
         -- entry, so entry presence -- not the return value -- decides.
         local pickup_unit = my._PickupUnit
 
-        -- The DCS runtime id of a live unit, or nil. Ids differ between a
-        -- destroyed helicopter and a same-name replacement, which a name
-        -- lookup cannot tell apart.
-        local function dcs_runtime_unit_id(name)
-            local ok, id = pcall(function()
-                local unit = Unit.getByName(name)
-                if unit ~= nil and unit:isExist() then
-                    return unit:getID()
+        -- Monotonic per-name counter of helicopter births. A mission id can
+        -- be reused by a same-name replacement, so an observed birth for a
+        -- name is the only reliable proof that every pickup recorded for
+        -- that name before it happened to a helicopter that no longer
+        -- exists. Written only by the birth handler below.
+        local birth_gen_by_name = {}
+
+        local birth_events = {}
+        function birth_events:onEvent(event)
+            pcall(function()
+                if event == nil or event.initiator == nil then
+                    return
                 end
-                return nil
+                if event.id ~= world.event.S_EVENT_BIRTH then
+                    return
+                end
+                local group = event.initiator:getGroup()
+                if group == nil or group:getCategory() ~= Group.Category.HELICOPTER then
+                    return
+                end
+                local name = event.initiator:getName()
+                if name ~= nil then
+                    birth_gen_by_name[name] = (birth_gen_by_name[name] or 0) + 1
+                end
             end)
-            return ok and id or nil
         end
+        world.addEventHandler(birth_events)
 
         function my:_PickupUnit(heli_unit, pilot_name, wounded_group, name, ...)
             local heli_name = heli_unit and heli_unit:GetName() or nil
@@ -267,9 +281,11 @@ local function opscsar_main()
                     boarders_by_uuid[name] = {
                         aircraft = source_aircraft,
                         heli_name = heli_name,
-                        -- Identity of the helicopter that actually loaded
-                        -- them; a same-name replacement has a different id.
-                        heli_id = dcs_runtime_unit_id(heli_name),
+                        -- Birth generation of this helicopter's name at pickup
+                        -- time. A later birth for the same name proves the
+                        -- loading helicopter is gone (a mission id can be
+                        -- reused by a same-name replacement; a birth cannot).
+                        birth_generation = birth_gen_by_name[heli_name] or 0,
                     }
                     opscsar_log(
                         "Survivor group " .. tostring(name) .. " came from "
@@ -297,13 +313,14 @@ local function opscsar_main()
                     for group_name, _entry in pairs(manifest) do
                         local boarder = boarders_by_uuid[group_name]
                         if boarder then
-                            -- A replacement wearing the same name has a
-                            -- different runtime id; the helicopter that
-                            -- actually loaded these passengers was lost with
-                            -- them, so their attribution is dropped instead
-                            -- of being credited to the replacement.
-                            if boarder.heli_id ~= nil
-                                and boarder.heli_id ~= dcs_runtime_unit_id(heli_name) then
+                            -- Any birth for this helicopter's name after the
+                            -- pickup proves the loading helicopter is gone (a
+                            -- mission id can be reused by a same-name
+                            -- replacement; a birth cannot). Drop the
+                            -- attribution instead of crediting the
+                            -- replacement.
+                            local current_gen = birth_gen_by_name[boarder.heli_name] or 0
+                            if current_gen ~= (boarder.birth_generation or 0) then
                                 boarders_by_uuid[group_name] = nil
                                 opscsar_log(
                                     "Not attributing " .. tostring(group_name)
