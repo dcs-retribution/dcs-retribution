@@ -172,7 +172,7 @@ class MissionResultsProcessor:
         rescued_ids = {
             uuid_str.lower() for uuid_str in debriefing.state_data.rescued_pilot_ids
         }
-        ejected_units = set(debriefing.state_data.ejections)
+        ejected_units = debriefing.state_data.ejected_unit_names
         delivered: set[int] = set()
         csar = CsarService(self.game)
         for _uuid_str, ejectee_unit in debriefing.state_data.rescued_ejectees.items():
@@ -215,8 +215,15 @@ class MissionResultsProcessor:
                 "settled, and the aircraft itself is still lost.",
                 entry.pilot.name,
             )
-            # was_player, so a delivered player gets the player recovery time.
-            entry.pilot.begin_recovery(csar._recovery_turns(entry.pilot.player))
+            # An invulnerable player is untouched by losses either way: the
+            # loss handler would have left them Active, so delivering them
+            # must not bench them either.
+            if not (
+                entry.pilot.player and self.game.settings.invulnerable_player_pilots
+            ):
+                # was_player, so a delivered player gets the player recovery
+                # time.
+                entry.pilot.begin_recovery(csar._recovery_turns(entry.pilot.player))
             delivered.add(id(entry.pilot))
         return delivered
 

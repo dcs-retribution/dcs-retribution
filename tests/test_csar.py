@@ -1158,6 +1158,7 @@ def test_delivered_same_turn_ejectee_goes_to_recovery_not_back_on_the_map() -> N
     # group name, not a UUID, and writes nothing to csar_rescued for it.
     debriefing.state_data.rescued_pilot_ids = []
     debriefing.state_data.ejections = {unit: (1.0, 2.0)}
+    debriefing.state_data.ejected_unit_names = {unit}
     debriefing.state_data.rescued_ejectees = {
         "CSAR Randy Campbell 4f346abc Unit #1": unit
     }
@@ -1167,6 +1168,7 @@ def test_delivered_same_turn_ejectee_goes_to_recovery_not_back_on_the_map() -> N
     game = MagicMock()
     game.settings.csar_player_recovery_turns = 2
     game.settings.csar_ai_recovery_turns = 3
+    game.settings.invulnerable_player_pilots = False
     processor = MissionResultsProcessor(game)
     delivered = processor.commit_csar_results(debriefing)
     assert id(pilot) in delivered
@@ -1194,6 +1196,7 @@ def test_delivered_ejectee_from_unknown_flight_is_ignored() -> None:
     debriefing = MagicMock()
     debriefing.state_data.rescued_pilot_ids = []
     debriefing.state_data.ejections = {unit: (1.0, 2.0)}
+    debriefing.state_data.ejected_unit_names = {unit}
     debriefing.state_data.rescued_ejectees = {
         "CSAR Randy Campbell 4f346abc Unit #1": unit
     }
