@@ -83,19 +83,32 @@ def test_inclusive_boundary_rejects_exactly_10khz() -> None:
 
 
 def test_syria_bod_blocks_the_reported_350khz_assignment() -> None:
-    # Beirut BOD is cataloged at 351 kHz. 341-361 kHz inclusive must be
-    # unavailable; 350 kHz (the reported conflict) sits inside that window.
-    # Exercises the real Syria catalog rather than a synthetic beacon list.
+    # Beirut BOD is cataloged at 351 kHz. With everything below 350 kHz already
+    # taken, the first otherwise-clear candidate is exactly the reported conflict
+    # channel; the real Syria catalog must push the assignment past the whole
+    # 341-361 kHz window. Without terrain beacons the control run still picks it.
     import os
 
+    # The decisive control: reserve only up to 330 kHz so that with an empty
+    # catalog the first clear candidate is exactly the reported-conflict channel
+    # (340 kHz would otherwise be within 10 kHz of it). The pass above can only
+    # come from terrain data excluding 350 kHz.
     os.chdir(Path(__file__).parent.parent)
+    reserved: Set[RadioFrequency] = {
+        kHz(candidate // 1000) for candidate in range(190_000, 331_000, 10_000)
+    }
     game = MagicMock()
     theater = MagicMock()
     theater.terrain.name = "syria"
     game.theater = theater
-    assigned = alloc_survivor_beacon_frequency(game, set())
+    assigned = alloc_survivor_beacon_frequency(game, reserved)
     assert assigned is not None
     assert abs(assigned.hertz - 351_000) > BEACON_SEPARATION_HZ
+    with patch("game.dcs.beacons.Beacons._by_terrain", {"syria": {}}):
+        control_result = alloc_survivor_beacon_frequency(game, reserved)
+    assert control_result is not None
+    assert control_result.hertz == 350_000
+    assert not is_clear(control_result.hertz, {351_000})
 
 
 def test_allocation_respects_registry_reservations() -> None:

@@ -271,6 +271,19 @@ local function opscsar_main()
             local beacon_name = uuid .. "-" .. math.random(1, 10000)
             if freq ~= 0 then
                 instance:_AddBeaconToGroup(group, freq, beacon_name)
+                -- MOOSE's live-ejection path (_EventHandler -> _GenerateADFFrequency)
+                -- draws from FreeVHFFrequencies and would happily reuse an active
+                -- survivor's channel. Track the assigned channels as used so the
+                -- live allocator skips them while the beacon is transmitting;
+                -- MOOSE's own release path (_AddBeaconToGroup with a nil group)
+                -- puts them back once the survivor is gone.
+                table.insert(instance.UsedVHFFrequencies, freq)
+                for i, candidate in ipairs(instance.FreeVHFFrequencies) do
+                    if math.abs(candidate - freq) <= 10000 then
+                        table.remove(instance.FreeVHFFrequencies, i)
+                        break
+                    end
+                end
             end
             instance:_AddSpecialOptions(group)
             instance:_CreateDownedPilotTrack(
