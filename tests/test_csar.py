@@ -1163,9 +1163,14 @@ def test_delivered_same_turn_ejectee_goes_to_recovery_not_back_on_the_map() -> N
         flight=MagicMock(), pilot=pilot
     )
     game = MagicMock()
+    game.settings.csar_player_recovery_turns = 2
+    game.settings.csar_ai_recovery_turns = 3
     processor = MissionResultsProcessor(game)
     delivered = processor.commit_csar_results(debriefing)
     assert id(pilot) in delivered
+    # A delivered player misses the configured player recovery turns...
+    assert pilot.status is PilotStatus.Recovering
+    assert pilot.turns_until_available == 2
 
     # The airframe decrement still runs...
     debriefing.air_losses.losses = [loss]
@@ -1175,8 +1180,9 @@ def test_delivered_same_turn_ejectee_goes_to_recovery_not_back_on_the_map() -> N
     loss.flight.unit_type.display_name = "F-15C Eagle"
     processor.commit_air_losses(debriefing, delivered)
     assert squadron.owned_aircraft == 1
-    # ...but the pilot's fate is not reprocessed: still Active, not downed.
-    assert pilot.status is PilotStatus.Active
+    # ...and the loss handler does not reprocess their fate: recovery stands.
+    assert pilot.status is PilotStatus.Recovering
+    assert pilot.turns_until_available == 2
 
 
 def test_delivered_ejectee_from_unknown_flight_is_ignored() -> None:

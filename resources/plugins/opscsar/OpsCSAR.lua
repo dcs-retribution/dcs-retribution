@@ -234,35 +234,30 @@ local function opscsar_main()
 
         -- The moment of truth for same-turn ejectee attribution is MOOSE's
         -- _PickupUnit, not Boarded: the Boarded callback is raised 5s later,
-        -- after _PickupUnit has already destroyed the survivor's group and
-        -- cleared the name, so a dynamic survivor is unresolvable by then.
-        -- Wrap _PickupUnit on this instance and record the mapping from the
-        -- boarding group name to the aircraft the survivor came from, plus
-        -- which helicopter took them.
+        -- after _PickupUnit has already destroyed the survivor's group, so the
+        -- group is unresolvable by then. Wrap _PickupUnit and, after a pickup
+        -- that actually loaded someone, read MOOSE's own manifest:
+        -- inTransitGroups[heli][woundedGroup].originalUnit is the aircraft the
+        -- survivor came from. A full helicopter returns without adding an
+        -- entry, so entry presence -- not the return value -- decides.
         local pickup_unit = my._PickupUnit
         function my:_PickupUnit(heli_unit, pilot_name, wounded_group, name, ...)
-            local source_aircraft = nil
+            local heli_name = heli_unit and heli_unit:GetName() or nil
+            local result = pickup_unit(self, heli_unit, pilot_name, wounded_group, name, ...)
             pcall(function()
-                if wounded_group ~= nil and wounded_group:isExist() then
-                    local unit = wounded_group:getUnit(1)
-                    if unit ~= nil and unit:isExist() then
-                        source_aircraft = unit:getName()
-                    end
+                local manifest = heli_name and self.inTransitGroups[heli_name]
+                local entry = manifest and manifest[name]
+                local source_aircraft = entry and entry.originalUnit
+                if source_aircraft and ejectees_by_unit[source_aircraft] then
+                    boarders_by_uuid[name] = source_aircraft
+                    onboard[heli_name] = onboard[heli_name] or {}
+                    table.insert(onboard[heli_name], name)
+                    opscsar_log(
+                        "Survivor group " .. tostring(name) .. " came from "
+                        .. tostring(source_aircraft) .. "; will attribute on delivery."
+                    )
                 end
             end)
-            local result = pickup_unit(self, heli_unit, pilot_name, wounded_group, name, ...)
-            if source_aircraft and ejectees_by_unit[source_aircraft] then
-                boarders_by_uuid[name] = source_aircraft
-                onboard[heli_unit and heli_unit:GetName() or ""] =
-                    onboard[heli_unit and heli_unit:GetName() or ""] or {}
-                table.insert(
-                    onboard[heli_unit and heli_unit:GetName() or ""], name
-                )
-                opscsar_log(
-                    "Survivor group " .. tostring(name) .. " came from "
-                    .. tostring(source_aircraft) .. "; will attribute on delivery."
-                )
-            end
             return result
         end
 

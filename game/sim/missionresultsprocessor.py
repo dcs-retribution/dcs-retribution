@@ -164,12 +164,17 @@ class MissionResultsProcessor:
         A detail is trusted only when the state also reports that UUID rescued
         AND records an ejection for that aircraft. A detail alone cannot bench a
         pilot whose aircraft returned safely.
+
+        Each confirmed delivery enters recovery with the configured player/AI
+        turn count before their identity is returned, so the pilot misses the
+        turns a delivered survivor should miss.
         """
         rescued_ids = {
             uuid_str.lower() for uuid_str in debriefing.state_data.rescued_pilot_ids
         }
         ejected_units = set(debriefing.state_data.ejections)
         delivered: set[int] = set()
+        csar = CsarService(self.game)
         for _uuid_str, ejectee_unit in debriefing.state_data.rescued_ejectees.items():
             if _uuid_str.lower() not in rescued_ids:
                 logging.warning(
@@ -201,6 +206,8 @@ class MissionResultsProcessor:
                 "settled, and the aircraft itself is still lost.",
                 entry.pilot.name,
             )
+            # was_player, so a delivered player gets the player recovery time.
+            entry.pilot.begin_recovery(csar._recovery_turns(entry.pilot.player))
             delivered.add(id(entry.pilot))
         return delivered
 
