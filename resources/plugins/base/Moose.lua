@@ -78650,11 +78650,14 @@ elseif _unitName~=nil then
 -- The DCS unit name of a Retribution flight names the package target
 -- ("Downed pilot: <pilot> (<aircraft>) ..."), not this crew. Show the
 -- aircraft/slot instead so an ejectee is not displayed as the rescue
--- target they were escorting. The trailing "| Pilot #N" already
--- distinguishes individual aircrew.
+-- target they were escorting. The generated name ends "...|<type>|
+-- Pilot #N", so keep the aircraft type and the slot together.
 local shortname=_unitName
 if string.find(_unitName,"^Downed pilot: ",1)then
-shortname=string.match(_unitName,"|([^|]+)|$")or _unitName
+-- Aircraft type plus slot, e.g. "F-15C Eagle Pilot #2"; the plain
+-- "...|<type>|$" form has no slot suffix.
+local kind,slot=string.match(_unitName,"|([^|]+)| ([^|]+)$")
+shortname=kind and (kind.." "..slot)or string.match(_unitName,"|([^|]+)|$")or _unitName
 end
 if _freq~=0 then
 _text="AI Pilot of "..shortname
@@ -78830,10 +78833,15 @@ local initcoord=nil
 -- whose target is NOT the aircraft the player left, and using its point
 -- puts the survivor far from the actual position (observed 125 km away on
 -- Syria). Trust the aircraft's own point when it is on the ground; only
--- prefer the event target for a genuinely airborne ejection.
+-- prefer the event target for a genuinely airborne ejection. Asked of the
+-- raw DCS event unit (_event.IniDCSUnit), not the MOOSE wrapper, whose
+-- methods are capitalised (InAir/IsAlive) rather than DCS's inAir.
 local grounded_exit=false
-if _unit:isExist() and not _unit:inAir()then
-grounded_exit=true
+if _event.IniDCSUnit then
+local ok,grounded=pcall(function()
+return _event.IniDCSUnit:isExist() and not _event.IniDCSUnit:inAir()
+end)
+grounded_exit=ok and grounded==true or false
 end
 if _event.id==EVENTS.Ejection and _event.TgtDCSUnit and not grounded_exit then
 initdcscoord=_event.TgtDCSUnit:getPoint()

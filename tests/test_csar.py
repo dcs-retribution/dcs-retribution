@@ -1146,21 +1146,34 @@ def test_wiped_out_ai_flight_fails() -> None:
 
 def test_delivered_same_turn_ejectee_goes_to_recovery_not_back_on_the_map() -> None:
     """Ops.CSAR delivered someone who ejected this mission. The loss processor
-    must not also place that pilot as a brand-new downed pilot."""
+    must not also place that pilot as a brand-new downed pilot; the airframe
+    itself is still lost."""
     pilot = Pilot("Escort Driver")
     pilot.player = True
-    flight = MagicMock()
-    entry = SimpleNamespace(flight=flight, pilot=pilot)
+    loss = MagicMock()
+    loss.pilot = pilot
     debriefing = MagicMock()
     debriefing.state_data.rescued_ejectees = {
         "33333333-3333-3333-3333-333333333333": "Escort|2|10|F-15C| Pilot #2"
     }
-    debriefing.unit_map.flight.return_value = entry
+    debriefing.unit_map.flight.return_value = SimpleNamespace(
+        flight=MagicMock(), pilot=pilot
+    )
     game = MagicMock()
-    game.settings.csar_player_recovery_turns = 1
-    MissionResultsProcessor(game)._resolve_delivered_same_turn_ejectees(debriefing)
-    assert pilot.status is PilotStatus.Recovering
-    assert pilot.turns_until_available == 1
+    processor = MissionResultsProcessor(game)
+    delivered = processor.commit_csar_results(debriefing)
+    assert id(pilot) in delivered
+
+    # The airframe decrement still runs...
+    debriefing.air_losses.losses = [loss]
+    squadron = MagicMock()
+    squadron.owned_aircraft = 2
+    loss.flight.squadron = squadron
+    loss.flight.unit_type.display_name = "F-15C Eagle"
+    processor.commit_air_losses(debriefing, delivered)
+    assert squadron.owned_aircraft == 1
+    # ...but the pilot's fate is not reprocessed: still Active, not downed.
+    assert pilot.status is PilotStatus.Active
 
 
 def test_delivered_ejectee_from_unknown_flight_is_ignored() -> None:
@@ -1172,7 +1185,8 @@ def test_delivered_ejectee_from_unknown_flight_is_ignored() -> None:
     }
     debriefing.unit_map.flight.return_value = None
     game = MagicMock()
-    MissionResultsProcessor(game)._resolve_delivered_same_turn_ejectees(debriefing)
+    delivered = MissionResultsProcessor(game).commit_csar_results(debriefing)
+    assert delivered == set()
     debriefing.unit_map.flight.assert_called_once_with(
         "Not In This Mission|2|1|F-15C| Pilot #1"
     )

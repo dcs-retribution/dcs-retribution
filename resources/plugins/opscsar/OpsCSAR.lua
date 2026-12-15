@@ -144,22 +144,9 @@ local function opscsar_main()
     -- ------------------------------------------------------------------
     local blue_csar, red_csar = nil, nil
     local onboard = {} -- helo unit name -> list of pilot UUIDs aboard
-    -- UUID -> the DCS group name Ops.CSAR reported boarding, so a delivery can
-    -- be attributed to the aircraft the survivor came from.
+    -- UUID -> the aircraft unit name the survivor's group came from, recorded
+    -- at the real pickup moment. Only same-turn ejectees land here.
     local boarders_by_uuid = {}
-
-    -- Live unit name behind a group name: the group's first unit, resolved
-    -- through DCS's registry. nil when the group is gone (picked up or dead).
-    local function unit_name_of_group(group_name)
-        local group = Group.getByName(group_name)
-        if group and group:isExist() then
-            local unit = group:getUnit(1)
-            if unit and unit:isExist() then
-                return unit:getName()
-            end
-        end
-        return nil
-    end
 
     -- Declared up here so the Ops.CSAR callbacks below can resolve a survivor
     -- back to their Retribution id. Populated further down.
@@ -237,15 +224,46 @@ local function opscsar_main()
             -- on pickup, which is the behaviour we want for a crewed rescue.
             entry.moose_boarded = true
             entry.done = true
-            -- Remember which unit Ops.CSAR says is aboard, so a delivery can be
-            -- attributed to a same-turn ejectee by exact unit name.
             onboard[Heliname] = onboard[Heliname] or {}
             table.insert(onboard[Heliname], entry.id)
-            boarders_by_uuid[entry.id] = Woundedgroupname
             opscsar_log(
                 "Pilot " .. entry.id .. " boarded " .. Heliname
                 .. "; rescue will be reported on delivery."
             )
+        end
+
+        -- The moment of truth for same-turn ejectee attribution is MOOSE's
+        -- _PickupUnit, not Boarded: the Boarded callback is raised 5s later,
+        -- after _PickupUnit has already destroyed the survivor's group and
+        -- cleared the name, so a dynamic survivor is unresolvable by then.
+        -- Wrap _PickupUnit on this instance and record the mapping from the
+        -- boarding group name to the aircraft the survivor came from, plus
+        -- which helicopter took them.
+        local pickup_unit = my._PickupUnit
+        function my:_PickupUnit(heli_unit, pilot_name, wounded_group, name, ...)
+            local source_aircraft = nil
+            pcall(function()
+                if wounded_group ~= nil and wounded_group:isExist() then
+                    local unit = wounded_group:getUnit(1)
+                    if unit ~= nil and unit:isExist() then
+                        source_aircraft = unit:getName()
+                    end
+                end
+            end)
+            local result = pickup_unit(self, heli_unit, pilot_name, wounded_group, name, ...)
+            if source_aircraft and ejectees_by_unit[source_aircraft] then
+                boarders_by_uuid[name] = source_aircraft
+                onboard[heli_unit and heli_unit:GetName() or ""] =
+                    onboard[heli_unit and heli_unit:GetName() or ""] or {}
+                table.insert(
+                    onboard[heli_unit and heli_unit:GetName() or ""], name
+                )
+                opscsar_log(
+                    "Survivor group " .. tostring(name) .. " came from "
+                    .. tostring(source_aircraft) .. "; will attribute on delivery."
+                )
+            end
+            return result
         end
 
         function my:OnAfterRescued(From, Event, To, HeliUnit, HeliName, PilotsSaved)
@@ -253,17 +271,14 @@ local function opscsar_main()
             if saved then
                 for _, uuid in pairs(saved) do
                     table.insert(csar_rescued, uuid)
-                    -- Same-turn ejectee attribution: at Boarded we recorded which
-                    -- DCS group Ops.CSAR loaded; its first unit is the aircraft
-                    -- the person came from. Matching that exact unit name against
-                    -- the ejection log (ejectees_by_unit, dcs_retribution.lua)
-                    -- exports who was actually delivered, so Retribution returns
-                    -- the right crew member instead of generating a new CSAR.
-                    -- Preplaced pilots have no ejection this mission and export
-                    -- no ejectee; a group already destroyed (hover hoist) cannot
-                    -- be attributed and also exports none.
+                    -- Same-turn ejectee attribution: at pickup we recorded the
+                    -- aircraft the survivor's group came from. Matching that
+                    -- exact unit name against the ejection log
+                    -- (ejectees_by_unit, dcs_retribution.lua) exports who was
+                    -- actually delivered, so Retribution returns the right crew
+                    -- member instead of generating a new CSAR. Preplaced pilots
+                    -- have no ejection this mission and export no ejectee.
                     local unit_name = boarders_by_uuid[uuid]
-                        and unit_name_of_group(boarders_by_uuid[uuid]) or nil
                     if unit_name and ejectees_by_unit[unit_name] then
                         table.insert(csar_rescued_details, {
                             uuid = uuid,
