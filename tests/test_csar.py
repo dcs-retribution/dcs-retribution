@@ -897,6 +897,45 @@ def test_statedata_skips_malformed_ejection() -> None:
     assert state.ejections == {}
 
 
+def test_statedata_parses_rescued_ejectee_details() -> None:
+    unit_map = MagicMock()
+    unit_map.flight.return_value = None
+    data = {
+        "csar_rescued": [
+            "11111111-1111-1111-1111-111111111111",
+            "22222222-2222-2222-2222-222222222222",
+        ],
+        "csar_rescued_details": [
+            {
+                "uuid": "22222222-2222-2222-2222-222222222222",
+                "ejectee": "Downed pilot: X Escort|2|10|F-15C| Pilot #2",
+            },
+        ],
+    }
+    state = StateData.from_json(data, unit_map)
+    assert state.rescued_ejectees == {
+        "22222222-2222-2222-2222-222222222222": "Downed pilot: X Escort|2|10|F-15C| Pilot #2",
+    }
+
+
+def test_statedata_defaults_rescued_ejectees_when_absent() -> None:
+    # Older state files never carried csar_rescued_details.
+    unit_map = MagicMock()
+    unit_map.flight.return_value = None
+    state = StateData.from_json(
+        {"csar_rescued": ["11111111-1111-1111-1111-111111111111"]}, unit_map
+    )
+    assert state.rescued_ejectees == {}
+
+
+def test_statedata_skips_malformed_rescue_detail() -> None:
+    unit_map = MagicMock()
+    unit_map.flight.return_value = None
+    data = {"csar_rescued_details": [{"uuid": "not-enough"}, {"ejectee": "u"}]}
+    state = StateData.from_json(data, unit_map)
+    assert state.rescued_ejectees == {}
+
+
 # ---------------------------------------------------------------------------
 # Loss processing: down vs. kill
 # ---------------------------------------------------------------------------
@@ -1103,6 +1142,40 @@ def test_wiped_out_ai_flight_fails() -> None:
     processor = MissionResultsProcessor(game)
     processor.commit_csar_results(debriefing)
     assert not downed.pilot.recovering
+
+
+def test_delivered_same_turn_ejectee_goes_to_recovery_not_back_on_the_map() -> None:
+    """Ops.CSAR delivered someone who ejected this mission. The loss processor
+    must not also place that pilot as a brand-new downed pilot."""
+    pilot = Pilot("Escort Driver")
+    pilot.player = True
+    flight = MagicMock()
+    entry = SimpleNamespace(flight=flight, pilot=pilot)
+    debriefing = MagicMock()
+    debriefing.state_data.rescued_ejectees = {
+        "33333333-3333-3333-3333-333333333333": "Escort|2|10|F-15C| Pilot #2"
+    }
+    debriefing.unit_map.flight.return_value = entry
+    game = MagicMock()
+    game.settings.csar_player_recovery_turns = 1
+    MissionResultsProcessor(game)._resolve_delivered_same_turn_ejectees(debriefing)
+    assert pilot.status is PilotStatus.Recovering
+    assert pilot.turns_until_available == 1
+
+
+def test_delivered_ejectee_from_unknown_flight_is_ignored() -> None:
+    """An unresolvable unit name must not resolve or crash; the aircraft loss
+    still runs its normal course."""
+    debriefing = MagicMock()
+    debriefing.state_data.rescued_ejectees = {
+        "33333333-3333-3333-3333-333333333333": "Not In This Mission|2|1|F-15C| Pilot #1"
+    }
+    debriefing.unit_map.flight.return_value = None
+    game = MagicMock()
+    MissionResultsProcessor(game)._resolve_delivered_same_turn_ejectees(debriefing)
+    debriefing.unit_map.flight.assert_called_once_with(
+        "Not In This Mission|2|1|F-15C| Pilot #1"
+    )
 
 
 # ---------------------------------------------------------------------------

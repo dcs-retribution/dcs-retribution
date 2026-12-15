@@ -11,7 +11,9 @@ kill_events = {} -- killed units will be added via S_EVENT_KILL
 base_capture_events = {}
 destroyed_objects_positions = {} -- will be added via S_EVENT_DEAD event
 ejection_events = {} -- {unit=<aircraft unit name>, x=, z=} added via S_EVENT_EJECTION
+ejectees_by_unit = {} -- unit name -> its ejection record, for same-turn survivor attribution
 csar_rescued = {} -- UUID strings of downed pilots rescued by Ops.CSAR (see OpsCSAR.lua)
+csar_rescued_details = {} -- {uuid=, ejectee=<aircraft unit name>} for same-turn ejectee attribution
 mission_ended = false
 dirty_state = false -- Track if state has changed and needs writing
 
@@ -51,6 +53,7 @@ function write_state()
         ["destroyed_objects_positions"] = destroyed_objects_positions,
         ["ejection_events"] = ejection_events,
         ["csar_rescued"] = csar_rescued,
+        ["csar_rescued_details"] = csar_rescued_details,
     }
     local ok, write_error = pcall(function()
         fp:write(json:encode(game_state))
@@ -217,6 +220,11 @@ local function onEvent(event)
                 ejection.x = position.p.x
                 ejection.z = position.p.z
             end
+            -- OpsCSAR.lua links a survivor picked up later back to this ejection
+            -- by exact unit name, so same-turn ejectees who are delivered can be
+            -- attributed through the debrief instead of becoming brand-new
+            -- unattributed downed pilots.
+            ejectees_by_unit[name] = ejection
             ejection_events[#ejection_events + 1] = ejection
             dirty_state = true
         end

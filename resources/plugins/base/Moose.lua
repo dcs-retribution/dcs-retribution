@@ -78647,10 +78647,19 @@ else
 _text="TIC - ".._playerName
 end
 elseif _unitName~=nil then
+-- The DCS unit name of a Retribution flight names the package target
+-- ("Downed pilot: <pilot> (<aircraft>) ..."), not this crew. Show the
+-- aircraft/slot instead so an ejectee is not displayed as the rescue
+-- target they were escorting. The trailing "| Pilot #N" already
+-- distinguishes individual aircrew.
+local shortname=_unitName
+if string.find(_unitName,"^Downed pilot: ",1)then
+shortname=string.match(_unitName,"|([^|]+)|$")or _unitName
+end
 if _freq~=0 then
-_text="AI Pilot of ".._unitName
+_text="AI Pilot of "..shortname
 else
-_text="TIC - ".._unitName
+_text="TIC - "..shortname
 end
 end
 end
@@ -78817,7 +78826,16 @@ return self
 end
 local initdcscoord=nil
 local initcoord=nil
-if _event.id==EVENTS.Ejection and _event.TgtDCSUnit then
+-- A player walking out of a parked helicopter is reported as an ejection
+-- whose target is NOT the aircraft the player left, and using its point
+-- puts the survivor far from the actual position (observed 125 km away on
+-- Syria). Trust the aircraft's own point when it is on the ground; only
+-- prefer the event target for a genuinely airborne ejection.
+local grounded_exit=false
+if _unit:isExist() and not _unit:inAir()then
+grounded_exit=true
+end
+if _event.id==EVENTS.Ejection and _event.TgtDCSUnit and not grounded_exit then
 initdcscoord=_event.TgtDCSUnit:getPoint()
 initcoord=COORDINATE:NewFromVec3(initdcscoord)
 self:T({initdcscoord})
@@ -79335,6 +79353,10 @@ else
 _coordinatesText=_coordinate:ToStringBULLS(self.coalition)
 end
 end
+-- The heading text embeds a distance when a player's coordinate format is
+-- bearing/range, so suppress the separate distance then to avoid showing
+-- the range from the helicopter twice in one line.
+local br_format = false
 if _Unit and _Unit:GetPlayerName()then
 local playername=_Unit:GetPlayerName()
 if playername then
@@ -79350,11 +79372,12 @@ _coordinatesText=_coordinate:ToStringLLDDM(settings)
 elseif settings:IsA2G_BR()then
 local startcoordinate=_Unit:GetCoordinate()
 _coordinatesText=_coordinate:ToStringBR(startcoordinate,settings)
+br_format=true
 end
 end
 end
 end
-return _coordinatesText
+return _coordinatesText, br_format
 end
 function CSAR:_DisplayActiveSAR(_unitName)
 self:T(self.lid.." _DisplayActiveSAR")
@@ -79373,7 +79396,7 @@ self:T(string.format("Display Active Pilot: %s",tostring(_groupName)))
 self:T({Table=_value})
 local _woundedGroup=_value.group
 if _woundedGroup and _value.alive then
-local _coordinatesText=self:_GetPositionOfWounded(_woundedGroup,_heli)
+local _coordinatesText, suppress_distance=self:_GetPositionOfWounded(_woundedGroup,_heli)
 local _helicoord=_heli:GetCoordinate()
 local _woundcoord=_woundedGroup:GetCoordinate()
 local _distance=self:_GetDistance(_helicoord,_woundcoord)
@@ -79389,9 +79412,9 @@ else
 distancetext=string.format("%.1fkm",_distance/1000.0)
 end
 if _value.frequency==0 or self.CreateRadioBeacons==false then
-table.insert(_csarList,{dist=_distance,msg=string.format("%s at %s - %s ",_value.desc,_coordinatesText,distancetext)})
+table.insert(_csarList,{dist=_distance,msg=string.format("%s at %s - %s ",_value.desc,_coordinatesText,suppress_distance and""or distancetext)})
 else
-table.insert(_csarList,{dist=_distance,msg=string.format("%s at %s - %.2f KHz ADF - %s ",_value.desc,_coordinatesText,_value.frequency/1000,distancetext)})
+table.insert(_csarList,{dist=_distance,msg=string.format("%s at %s - %.2f KHz ADF - %s ",_value.desc,_coordinatesText,_value.frequency/1000,suppress_distance and""or distancetext)})
 end
 end
 end
