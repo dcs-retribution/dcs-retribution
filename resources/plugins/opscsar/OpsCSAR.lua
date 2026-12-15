@@ -250,12 +250,59 @@ local function opscsar_main()
                 local source_aircraft = entry and entry.originalUnit
                 if source_aircraft and ejectees_by_unit[source_aircraft] then
                     boarders_by_uuid[name] = source_aircraft
-                    onboard[heli_name] = onboard[heli_name] or {}
-                    table.insert(onboard[heli_name], name)
                     opscsar_log(
                         "Survivor group " .. tostring(name) .. " came from "
                         .. tostring(source_aircraft) .. "; will attribute on delivery."
                     )
+                end
+            end)
+            return result
+        end
+
+        -- Dynamic survivors are exported at the delivery transition itself,
+        -- not at the delayed Rescued callback: MOOSE discards a helicopter's
+        -- manifest when it is lost without raising Rescued, so a same-name
+        -- replacement delivering later must not credit the lost aircraft's
+        -- passengers. A manifest entry present before _RescuePilots and gone
+        -- afterwards is a completed delivery; anything else (distance not
+        -- met, doors closed, retry scheduled) leaves the entry in place.
+        local rescue_pilots = my._RescuePilots
+        function my:_RescuePilots(heli_unit)
+            local heli_name = heli_unit and heli_unit:GetName() or nil
+            local pending = {}
+            pcall(function()
+                local manifest = heli_name and self.inTransitGroups[heli_name]
+                if manifest then
+                    for group_name, _entry in pairs(manifest) do
+                        if boarders_by_uuid[group_name] then
+                            table.insert(pending, group_name)
+                        end
+                    end
+                end
+            end)
+            local result = rescue_pilots(self, heli_unit)
+            pcall(function()
+                local manifest = heli_name and self.inTransitGroups[heli_name]
+                for _, group_name in pairs(pending) do
+                    if manifest == nil or manifest[group_name] == nil then
+                        -- Delivered. No UUID exists for a same-turn ejectee
+                        -- (they were never a preplaced downed pilot), so only
+                        -- the detail is exported; the Python side joins it to
+                        -- the ejection log by aircraft name.
+                        local unit_name = boarders_by_uuid[group_name]
+                        boarders_by_uuid[group_name] = nil
+                        if unit_name and ejectees_by_unit[unit_name] then
+                            table.insert(csar_rescued_details, {
+                                uuid = group_name,
+                                ejectee = unit_name,
+                            })
+                            dirty_state = true
+                            opscsar_log(
+                                "Delivered " .. tostring(group_name) .. " from "
+                                .. tostring(unit_name) .. " to a medical facility."
+                            )
+                        end
+                    end
                 end
             end)
             return result
@@ -266,21 +313,6 @@ local function opscsar_main()
             if saved then
                 for _, uuid in pairs(saved) do
                     table.insert(csar_rescued, uuid)
-                    -- Same-turn ejectee attribution: at pickup we recorded the
-                    -- aircraft the survivor's group came from. Matching that
-                    -- exact unit name against the ejection log
-                    -- (ejectees_by_unit, dcs_retribution.lua) exports who was
-                    -- actually delivered, so Retribution returns the right crew
-                    -- member instead of generating a new CSAR. Preplaced pilots
-                    -- have no ejection this mission and export no ejectee.
-                    local unit_name = boarders_by_uuid[uuid]
-                    if unit_name and ejectees_by_unit[unit_name] then
-                        table.insert(csar_rescued_details, {
-                            uuid = uuid,
-                            ejectee = unit_name,
-                        })
-                    end
-                    boarders_by_uuid[uuid] = nil
                     opscsar_log("Pilot " .. uuid .. " rescued by " .. tostring(HeliName))
                 end
                 onboard[HeliName] = nil
