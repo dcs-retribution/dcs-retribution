@@ -1154,10 +1154,12 @@ def test_delivered_same_turn_ejectee_goes_to_recovery_not_back_on_the_map() -> N
     loss = MagicMock()
     loss.pilot = pilot
     debriefing = MagicMock()
-    debriefing.state_data.rescued_pilot_ids = ["33333333-3333-3333-3333-333333333333"]
+    # The Lua wrapper exports a dynamic delivery keyed by the survivor's
+    # group name, not a UUID, and writes nothing to csar_rescued for it.
+    debriefing.state_data.rescued_pilot_ids = []
     debriefing.state_data.ejections = {unit: (1.0, 2.0)}
     debriefing.state_data.rescued_ejectees = {
-        "33333333-3333-3333-3333-333333333333": unit
+        "CSAR Randy Campbell 4f346abc Unit #1": unit
     }
     debriefing.unit_map.flight.return_value = SimpleNamespace(
         flight=MagicMock(), pilot=pilot
@@ -1190,10 +1192,10 @@ def test_delivered_ejectee_from_unknown_flight_is_ignored() -> None:
     still runs its normal course."""
     unit = "Not In This Mission|2|1|F-15C| Pilot #1"
     debriefing = MagicMock()
-    debriefing.state_data.rescued_pilot_ids = ["33333333-3333-3333-3333-333333333333"]
+    debriefing.state_data.rescued_pilot_ids = []
     debriefing.state_data.ejections = {unit: (1.0, 2.0)}
     debriefing.state_data.rescued_ejectees = {
-        "33333333-3333-3333-3333-333333333333": unit
+        "CSAR Randy Campbell 4f346abc Unit #1": unit
     }
     debriefing.unit_map.flight.return_value = None
     game = MagicMock()

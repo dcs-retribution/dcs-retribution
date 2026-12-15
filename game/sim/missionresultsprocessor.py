@@ -176,7 +176,16 @@ class MissionResultsProcessor:
         delivered: set[int] = set()
         csar = CsarService(self.game)
         for _uuid_str, ejectee_unit in debriefing.state_data.rescued_ejectees.items():
-            if _uuid_str.lower() not in rescued_ids:
+            # Two shapes of confirmation. A UUID key is a preplaced pilot and
+            # must also appear in csar_rescued. A non-UUID key is a dynamic
+            # survivor group name, which OpsCSAR exports only at the actual
+            # delivery transition -- the detail is itself the confirmation.
+            try:
+                UUID(_uuid_str)
+                is_preplaced = True
+            except ValueError:
+                is_preplaced = False
+            if is_preplaced and _uuid_str.lower() not in rescued_ids:
                 logging.warning(
                     "Rescue detail for %s names %s, but that pilot was never "
                     "reported rescued; ignoring the detail.",
