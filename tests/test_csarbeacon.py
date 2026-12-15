@@ -146,6 +146,35 @@ def test_exhausted_band_returns_none_and_zero_marker() -> None:
     assert survivor_beacon_frequency_hertz(None) == NO_BEACON_FREQUENCY
 
 
+def test_one_eligible_channel_left_is_used() -> None:
+    with _game_with_beacons([]) as game:
+        # Occupy everything except 610-630 kHz. 610 and 630 are themselves
+        # within 10 kHz of still-reserved neighbors, so the only channel the
+        # allocator can return is 620 kHz — the last eligible one.
+        reserved = {
+            f
+            for f in candidate_beacon_frequencies()
+            if f.hertz not in (610_000, 620_000, 630_000)
+        }
+        assigned = alloc_survivor_beacon_frequency(game, reserved)
+        assert assigned is not None
+        assert assigned.hertz == 620_000
+
+
+def test_cross_coalition_survivors_share_one_clear_pool() -> None:
+    # Blue and red survivors draw from the same allocator: a red survivor's
+    # beacon must stay clear of a blue survivor's, so neither side's ADF can
+    # confuse the two. The registry view is coalition-blind by design.
+    with _game_with_beacons([]) as game:
+        reserved: Set[RadioFrequency] = set()
+        blue = alloc_survivor_beacon_frequency(game, reserved)
+        assert blue is not None
+        reserved.add(blue)
+        red = alloc_survivor_beacon_frequency(game, reserved)
+        assert red is not None
+        assert abs(blue.hertz - red.hertz) > BEACON_SEPARATION_HZ
+
+
 def test_assignment_below_a_reserved_uhf_channel() -> None:
     # A UHF flight radio at 225.000 MHz is far outside the ADF band, but the
     # arithmetic must still hold in integer Hz.
