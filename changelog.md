@@ -36,6 +36,7 @@
 ## Fixes
 * **[CSAR]** Mayday and SAR radio calls and the F10 active-rescue list now announce AI pilots by their campaign name instead of the raw package-target unit name, an aircraft type, or an id fragment: mission generation supplies each AI unit's pilot, human pilots keep their own identification, and pre-placed survivors' "requests SAR" call drops its id fragment.
 * **[CSAR]** Survivor messages now show who is down, not the package target: same-flight ejectees display their aircraft/slot instead of repeating the rescue target's name (e.g. no more several "Randy Campbell"s on one F10 menu).
+* **[CSAR]** The generated mission now packages a looping ADF beacon tone at `l10n/DEFAULT/beacon.ogg`, the path the beacon transmitter requests, for both pre-placed and mid-mission survivors.
 * **[CSAR]** The active-pilots report no longer shows the distance twice when your coordinate format is bearing/range; one range from your helicopter is shown, and distinct bullseye ranges are kept.
 * **[CSAR]** Walking out of a parked helicopter no longer places your survivor and beacon far from the aircraft (observed ~125 km away): a grounded aircraft's own position is used at the moment of the exit; airborne ejections are unchanged.
 * **[CSAR]** An abandoned client helicopter -- the parked aircraft a pilot just walked out of, and other empty client slots nearby -- is no longer credited with rescuing survivors who vanish from its embark zone, and no longer pops automatic signal smoke; genuine AI rescue flights and crewed aircraft are unaffected.
