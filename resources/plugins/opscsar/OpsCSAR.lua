@@ -265,6 +265,20 @@ local function opscsar_main()
                 local name = event.initiator:getName()
                 if name ~= nil then
                     birth_gen_by_name[name] = (birth_gen_by_name[name] or 0) + 1
+                    -- A birth for a name that still has recorded passengers
+                    -- means the aircraft carrying them is gone and this is a
+                    -- same-name replacement. The passengers went down with
+                    -- the original airframe; the replacement starts empty, so
+                    -- it can neither inherit them nor be credited with their
+                    -- delivery later.
+                    if onboard[name] ~= nil and next(onboard[name]) ~= nil then
+                        onboard[name] = nil
+                        opscsar_log(
+                            "Helicopter "
+                                .. name
+                                .. " was replaced; its recorded passengers went down with it."
+                        )
+                    end
                 end
             end)
         end

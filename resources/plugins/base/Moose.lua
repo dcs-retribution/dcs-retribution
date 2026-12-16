@@ -79645,8 +79645,12 @@ local allheligroupset=self.allheligroupset
 local _allHeliGroups=allheligroupset:GetSetObjects()
 local _UnitList={}
 for _key,_group in pairs(_allHeliGroups)do
-local _unit=_group:GetFirstUnitAlive()
-if _unit then
+-- Every crewed unit of the group, not just the first one: a two-player
+-- Retribution flight is one DCS group, and scanning only the first unit
+-- made the F10 menu and the boarding proximity loop both act on whichever
+-- aircraft happened to be unit #1 while the other player's helicopter was
+-- ignored entirely.
+for _,_unit in pairs(_group:GetUnits()or{})do
 if _unit:IsAlive()and _unit:IsPlayer()then
 local unitName=_unit:GetName()
 _UnitList[unitName]=unitName
@@ -79654,26 +79658,42 @@ end
 end
 end
 self.csarUnits=_UnitList
+local _unitsByGroup={}
 for _,_unitName in pairs(self.csarUnits)do
 local _unit=self:_GetSARHeli(_unitName)
 if _unit then
 local _group=_unit:GetGroup()
 if _group then
 local groupname=_group:GetName()
+_unitsByGroup[groupname]=_unitsByGroup[groupname]or{}
+table.insert(_unitsByGroup[groupname],_unitName)
+end
+end
+end
+for groupname,unitNames in pairs(_unitsByGroup)do
 if self.addedTo[groupname]==nil then
 self.addedTo[groupname]=true
+local _group=GROUP:FindByName(groupname)
 local menuname=self.topmenuname or"CSAR"
 local _rootPath=MENU_GROUP:New(_group,menuname)
-local _rootMenu1=MENU_GROUP_COMMAND:New(_group,"List Active CSAR",_rootPath,self._DisplayActiveSAR,self,_unitName)
-local _rootMenu2=MENU_GROUP_COMMAND:New(_group,"Check Onboard",_rootPath,self._CheckOnboard,self,_unitName)
-local _rootMenu3=MENU_GROUP_COMMAND:New(_group,"Request Signal Flare",_rootPath,self._SignalFlare,self,_unitName)
-local _rootMenu4=MENU_GROUP_COMMAND:New(_group,"Request Smoke",_rootPath,self._Reqsmoke,self,_unitName)
+-- The menu belongs to the whole DCS group, so with several players in
+-- one flight every command must name the aircraft it acts on and be
+-- bound to that aircraft's unit. Unlabelled commands all drove the
+-- first aircraft, whatever their crew thought they had clicked.
+local _lastCommand
+for _,_unitName in ipairs(unitNames)do
+local _label=self:_GetCustomCallSign(_unitName)
+_rootMenu1=MENU_GROUP_COMMAND:New(_group,"List Active CSAR (".._label..")",_rootPath,self._DisplayActiveSAR,self,_unitName)
+_rootMenu2=MENU_GROUP_COMMAND:New(_group,"Check Onboard (".._label..")",_rootPath,self._CheckOnboard,self,_unitName)
+_rootMenu3=MENU_GROUP_COMMAND:New(_group,"Request Signal Flare (".._label..")",_rootPath,self._SignalFlare,self,_unitName)
+_rootMenu4=MENU_GROUP_COMMAND:New(_group,"Request Smoke (".._label..")",_rootPath,self._Reqsmoke,self,_unitName)
 if self.AllowIRStrobe then
-local _rootMenu5=MENU_GROUP_COMMAND:New(_group,"Request IR Strobe",_rootPath,self._ReqIRStrobe,self,_unitName):Refresh()
-else
-_rootMenu4:Refresh()
+_rootMenu4=MENU_GROUP_COMMAND:New(_group,"Request IR Strobe (".._label..")",_rootPath,self._ReqIRStrobe,self,_unitName)
 end
+_lastCommand=_rootMenu4
 end
+if _lastCommand then
+_lastCommand:Refresh()
 end
 end
 end
