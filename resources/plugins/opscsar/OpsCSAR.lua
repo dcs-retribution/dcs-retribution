@@ -409,6 +409,51 @@ local function opscsar_main()
             end
         end
 
+        -- Dynamic survivors spawn from the mission's pilot template group,
+        -- whose hidden/hiddenOnMFD flags exist only to keep the never
+        -- activated template out of the F10 map and MFD. SPAWN deep-copies
+        -- that template for every spawn and hands the copy to DCS unchanged,
+        -- so the survivor inherits the template's invisibility exactly where
+        -- a rescuer needs to see them. Flip the flags on the template around
+        -- the spawn: only the copy passed to DCS carries them, and the
+        -- template itself is restored before this returns.
+        local spawn_pilot_in_field = my._SpawnPilotInField
+        function my:_SpawnPilotInField(country, point, frequency, wetfeet)
+            local templates =
+                _DATABASE and _DATABASE.Templates and _DATABASE.Templates.Groups
+            local saved = {}
+            local function make_visible()
+                for _, name in pairs({ self.template, self.wetfeettemplate }) do
+                    local entry = name and templates and templates[name]
+                    local template = entry and entry.Template
+                    if template then
+                        if saved[template] == nil then
+                            saved[template] = {
+                                hidden = template.hidden,
+                                hiddenOnMFD = template.hiddenOnMFD,
+                            }
+                        end
+                        template.hidden = false
+                        template.hiddenOnMFD = false
+                    end
+                end
+            end
+            local function restore()
+                for template, flags in pairs(saved) do
+                    template.hidden = flags.hidden
+                    template.hiddenOnMFD = flags.hiddenOnMFD
+                end
+            end
+            make_visible()
+            local ok, group, alias =
+                pcall(spawn_pilot_in_field, self, country, point, frequency, wetfeet)
+            restore()
+            if not ok then
+                error(group, 0)
+            end
+            return group, alias
+        end
+
         opscsar_log(side_name .. " Ops.CSAR started (template=" .. template .. ")")
         return my
     end

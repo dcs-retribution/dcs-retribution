@@ -1415,6 +1415,19 @@ def test_require_open_doors_is_wired_to_ops_csar() -> None:
     assert 'my.pilotmustopendoors = cfg.requireOpenDoors == "true"' in _opscsar_lua()
 
 
+def test_dynamic_survivors_spawn_visible() -> None:
+    """Ops.CSAR spawns mid-mission survivors from the hidden pilot template, and
+    SPAWN hands a copy of that template straight to DCS with its flags intact --
+    the survivor would be invisible on the F10 map and the MFD, exactly where a
+    rescuer needs to see them. The wrap in OpsCSAR.lua flips the flags on the
+    template around the spawn so only the spawned copy is affected; the Lua
+    harness opscsar_dynamic_survivor_test.lua checks the group table itself."""
+    lua = _opscsar_lua()
+    assert "template.hidden = false" in lua
+    assert "template.hiddenOnMFD = false" in lua
+    assert "function my:_SpawnPilotInField" in lua
+
+
 def test_ai_only_checks_are_asked_of_the_whole_group() -> None:
     """A Retribution flight is one DCS group holding the client slots and their AI
     wingmen. Testing units individually leaves the wingmen looking like an AI
