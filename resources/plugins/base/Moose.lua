@@ -78941,18 +78941,31 @@ function CSAR:_InitSARForPilot(_downedGroup,_GroupName,_freq,_nomessage,_playern
 self:T(self.lid.." _InitSARForPilot")
 local _leader=_downedGroup:GetUnit(1)
 local _groupName=_GroupName
+-- Display-only: announce the survivor by their readable identity when the
+-- tracking entry carries one, instead of the DCS group or unit name (which
+-- names the package target or carries an id fragment). Everything below
+-- still keys tracking on _groupName; only the radio text is replaced.
+local _displayName=_groupName
+if _downedGroup~=nil then
+for _,_pilot in pairs(self.downedPilots)do
+if _pilot.group==_downedGroup and _pilot.desc~=nil and _pilot.desc~=""then
+_displayName=_pilot.desc
+break
+end
+end
+end
 local _freqk=_freq/1000
 local _coordinatesText=self:_GetPositionOfWounded(_downedGroup)
 local _leadername=_leader:GetName()
 if not _nomessage then
 if _freq~=0 then
-local _text=string.format("%s requests SAR at %s, beacon at %.2f KHz",_groupName,_coordinatesText,_freqk)
+local _text=string.format("%s requests SAR at %s, beacon at %.2f KHz",_displayName,_coordinatesText,_freqk)
 if self.coordtype~=2 then
 self:_DisplayToAllSAR(_text,self.coalition,self.messageTime)
 else
 self:_DisplayToAllSAR(_text,self.coalition,self.messageTime,false,true)
 local coordtext=UTILS.MGRSStringToSRSFriendly(_coordinatesText,true)
-local _text=string.format("%s requests SAR at %s, beacon at %.2f kilo hertz",_groupName,coordtext,_freqk)
+local _text=string.format("%s requests SAR at %s, beacon at %.2f kilo hertz",_displayName,coordtext,_freqk)
 self:_DisplayToAllSAR(_text,self.coalition,self.messageTime,true,false)
 end
 else

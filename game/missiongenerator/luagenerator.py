@@ -413,6 +413,19 @@ class LuaGenerator:
             item = client_flights.add_item()
             item.add_key_value("groupName", flight.group_name)
 
+        # Readable pilot identity for the AI aircraft, by DCS unit name. A
+        # Retribution unit name identifies the package target rather than the
+        # crew and the scripting engine has no other name for an AI pilot, so
+        # without this the mayday and SAR calls would announce the raw unit
+        # name. Human pilots are not listed: DCS reports a player's own name,
+        # and Ops.CSAR already uses it.
+        ai_pilots = csar_object.get_or_create_item("aiPilots")
+        for flight in self.mission_data.flights:
+            for unit_name, pilot_name in flight.ai_pilot_names.items():
+                item = ai_pilots.add_item()
+                item.add_key_value("unitName", unit_name)
+                item.add_key_value("pilot", pilot_name)
+
     def inject_lua_trigger(self, contents: str, comment: str) -> None:
         trigger = TriggerStart(comment=comment)
         trigger.add_action(DoScript(String(contents)))

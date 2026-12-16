@@ -139,6 +139,26 @@ local function opscsar_main()
         end
     end
 
+    -- Readable pilot identity for the AI aircraft the mission generates, by
+    -- DCS unit name. A Retribution unit name identifies the package target
+    -- rather than the crew, and the scripting engine has no other name for an
+    -- AI pilot -- so without this the mayday and SAR calls would announce the
+    -- raw unit name (or a bare aircraft type). Human ejectees are not listed:
+    -- DCS reports a player's own name, and Ops.CSAR already uses it.
+    local ai_pilot_names = {}
+    if type(cfg.aiPilots) == "table" then
+        for _, entry in pairs(cfg.aiPilots) do
+            if
+                type(entry) == "table"
+                and type(entry.unitName) == "string"
+                and type(entry.pilot) == "string"
+                and entry.pilot ~= ""
+            then
+                ai_pilot_names[entry.unitName] = entry.pilot
+            end
+        end
+    end
+
     opscsar_log(
         "=== CSAR starting (default AI pickup: "
         .. (hover_extraction and "scripted hover extraction" or "DCS embark on landing")
@@ -452,6 +472,64 @@ local function opscsar_main()
                 error(group, 0)
             end
             return group, alias
+        end
+
+        -- Announce mid-mission ejectees by their campaign pilot identity.
+        -- MOOSE derives everything it says about a new survivor from the
+        -- aircraft itself: the mayday names the raw DCS type and the F10
+        -- active-rescue list calls them "AI Pilot of <aircraft/slot>",
+        -- because the scripting engine has no other name for an AI pilot.
+        -- Mission generation knows which campaign pilot flies each unit, so
+        -- pass that name as the mayday identity and force it as the F10 list
+        -- description. Neither is a tracking key (Ops.CSAR keys survivors by
+        -- group name), so this only changes what is announced. Unknown
+        -- aircraft keep MOOSE's own identification as the fallback, and human
+        -- ejectees keep the player-name path untouched.
+        local add_csar = my._AddCsar
+        function my:_AddCsar(
+            coalition_side,
+            country,
+            point,
+            typename,
+            unit_name,
+            player_name,
+            freq,
+            no_message,
+            description,
+            forcedesc
+        )
+            local identity = nil
+            if (player_name == nil or player_name == "") and unit_name ~= nil then
+                identity = ai_pilot_names[unit_name]
+            end
+            if identity == nil then
+                return add_csar(
+                    self,
+                    coalition_side,
+                    country,
+                    point,
+                    typename,
+                    unit_name,
+                    player_name,
+                    freq,
+                    no_message,
+                    description,
+                    forcedesc
+                )
+            end
+            return add_csar(
+                self,
+                coalition_side,
+                country,
+                point,
+                identity, -- the mayday: "<identity> is down."
+                unit_name,
+                player_name,
+                freq,
+                no_message,
+                identity, -- the F10 active list, forced over the aircraft text
+                true
+            )
         end
 
         -- ------------------------------------------------------------------

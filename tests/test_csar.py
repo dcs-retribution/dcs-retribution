@@ -1428,6 +1428,32 @@ def test_dynamic_survivors_spawn_visible() -> None:
     assert "function my:_SpawnPilotInField" in lua
 
 
+def test_ai_ejectees_are_announced_by_campaign_pilot_identity() -> None:
+    """A Retribution AI unit name identifies the package target, not the crew,
+    and the scripting engine has no other name for an AI pilot -- so the mayday
+    and the F10 active-rescue list would show the raw unit name. Mission
+    generation supplies the campaign pilot per unit (aiPilots); OpsCSAR.lua
+    hands it to Ops.CSAR only as display identity, never as a tracking key, and
+    human ejectees keep the player-name path. The Lua harness
+    opscsar_pilot_identity_test.lua drives the real plugin functions."""
+    lua = _opscsar_lua()
+    assert "ai_pilot_names[entry.unitName] = entry.pilot" in lua
+    assert "identity = ai_pilot_names[unit_name]" in lua
+    # Human ejectees keep their own identification.
+    assert '(player_name == nil or player_name == "") and unit_name ~= nil' in lua
+
+
+def test_sar_call_prefers_the_readable_identity() -> None:
+    """Ops.CSAR's "requests SAR" radio call announces the survivor by group or
+    unit name -- which carries an id fragment (preplaced pilots) or the raw
+    package-target unit name (mid-mission ejectees). The readable identity is
+    already on the tracking entry as desc, so the call uses it for the text
+    while every lookup keeps keying on the group name."""
+    moose = Path("resources/plugins/base/Moose.lua").read_text(encoding="utf-8")
+    assert 'beacon at %.2f KHz",_displayName,_coordinatesText,_freqk)' in moose
+    assert 'beacon at %.2f kilo hertz",_displayName,coordtext,_freqk)' in moose
+
+
 def test_ai_only_checks_are_asked_of_the_whole_group() -> None:
     """A Retribution flight is one DCS group holding the client slots and their AI
     wingmen. Testing units individually leaves the wingmen looking like an AI
@@ -2278,7 +2304,10 @@ def test_generate_csar_data_serializes_and_evaluates() -> None:
     # OpsCSAR.lua uses the group names to keep abandoned client aircraft --
     # the parked one a pilot just walked out of, and other empty slots -- out
     # of the AI rescue paths, because DCS cannot tell an empty client slot
-    # from an AI aircraft at runtime.
+    # from an AI aircraft at runtime. The AI slots carry the campaign pilot
+    # identity for the mayday/SAR calls, here for two aircraft sharing a
+    # package target (their unit names differ only in the slot suffix) with a
+    # quoted name, which must survive Lua string generation.
     from datetime import timedelta
 
     from game.missiongenerator.aircraft.flightdata import FlightData
@@ -2311,6 +2340,10 @@ def test_generate_csar_data_serializes_and_evaluates() -> None:
             custom_name=None,
             laser_codes=[None],
             group_name="Rescuee Pilot CSAR|15|7|UH-60A|",
+            ai_pilot_names={
+                "Downed pilot: O'Brien's Barn|15|7|F-15C| Pilot #1": "Frank O'Brien",
+                "Downed pilot: O'Brien's Barn|15|7|F-15C| Pilot #2": 'Billy "Hawk" Ames',
+            },
         )
     ]
     generator = LuaGenerator.__new__(LuaGenerator)
@@ -2370,6 +2403,18 @@ def test_generate_csar_data_serializes_and_evaluates() -> None:
     # The group names that carry client slots, which OpsCSAR.lua uses to refuse
     # an abandoned client aircraft as a rescuer.
     assert csar.clientFlights[1].groupName == "Rescuee Pilot CSAR|15|7|UH-60A|"
+    # Readable pilot identity for the AI aircraft, by DCS unit name. Quoted
+    # names must survive serialization (double quotes are rewritten to single
+    # quotes by the shared escaping helper), and each aircraft of a shared
+    # package target keeps its own pilot.
+    assert (
+        csar.aiPilots[1].unitName == "Downed pilot: O'Brien's Barn|15|7|F-15C| Pilot #1"
+    )
+    assert csar.aiPilots[1].pilot == "Frank O'Brien"
+    assert (
+        csar.aiPilots[2].unitName == "Downed pilot: O'Brien's Barn|15|7|F-15C| Pilot #2"
+    )
+    assert csar.aiPilots[2].pilot == "Billy 'Hawk' Ames"
     rescue_ids = {
         csar.rescueTypes[i].dcs_id for i in range(1, len(csar.rescueTypes) + 1)
     }

@@ -34,6 +34,7 @@
 * **[Campaign]** New campaign: Germany - Northern Shield 1988 (Cold War Germany map), by RetLab, built on Starfire's Crossing the Rubicon, SAM sites from Carsten's Cold War Germany Framework
 
 ## Fixes
+* **[CSAR]** Mayday and SAR radio calls and the F10 active-rescue list now announce AI pilots by their campaign name instead of the raw package-target unit name, an aircraft type, or an id fragment: mission generation supplies each AI unit's pilot, human pilots keep their own identification, and pre-placed survivors' "requests SAR" call drops its id fragment.
 * **[CSAR]** Survivor messages now show who is down, not the package target: same-flight ejectees display their aircraft/slot instead of repeating the rescue target's name (e.g. no more several "Randy Campbell"s on one F10 menu).
 * **[CSAR]** The active-pilots report no longer shows the distance twice when your coordinate format is bearing/range; one range from your helicopter is shown, and distinct bullseye ranges are kept.
 * **[CSAR]** Walking out of a parked helicopter no longer places your survivor and beacon far from the aircraft (observed ~125 km away): a grounded aircraft's own position is used at the moment of the exit; airborne ejections are unchanged.
