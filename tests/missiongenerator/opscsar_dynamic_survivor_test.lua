@@ -327,13 +327,18 @@ local function ejection_event(name, x, z, opts)
 end
 
 -- A raw S_EVENT_LANDING_AFTER_EJECTION: the initiator is the parachutist, and
--- only its touchdown position is observable.
-local function landing_event(x, z)
+-- only its touchdown position is observable. opts.coalition models an
+-- opposing side's chute coming down.
+local function landing_event(x, z, opts)
+    opts = opts or {}
     return {
         id = world_events.S_EVENT_LANDING_AFTER_EJECTION,
         initiator = {
             getPoint = function()
                 return { x = x, y = 0, z = z }
+            end,
+            getCoalition = function()
+                return opts.coalition or coalition.side.BLUE
             end,
         },
     }
@@ -578,6 +583,89 @@ function test_same_aircraft_double_ejection_is_recorded_once()
     )
 end
 
+function test_opposing_coalition_touchdown_leaves_the_survivor_usable()
+    setup()
+    local inst = csar_instances[1]
+
+    -- A friendly pilot ejects; an enemy parachute comes down beside the
+    -- ejection point. It must not move the friendly survivor, which stays
+    -- usable where it was ejected, and the friendly pilot's own chute must
+    -- still move them afterwards.
+    fire_event(ejection_event("Eagle 1-1", 0, 0))
+    moose_spawns_survivor(inst, "Eagle 1-1", 0, 0)
+    fire_event(landing_event(500, 0, { coalition = coalition.side.RED }))
+
+    local pilot = survivor_of(inst, "Eagle 1-1")
+    check(
+        pilot ~= nil and pilot.at.x == 0 and pilot.at.z == 0,
+        "the enemy touchdown leaves the survivor at its ejection point"
+    )
+    check(alive_survivor_count(inst, "Eagle 1-1") == 1, "no duplicate survivor is spawned")
+    check(#spawned_tables == 1, "the enemy touchdown spawns nothing new")
+    check(#destroyed_groups == 0, "the ejection-point survivor is not destroyed")
+
+    fire_event(landing_event(1000, 0))
+    pilot = survivor_of(inst, "Eagle 1-1")
+    check(
+        pilot ~= nil and pilot.at.x == 1000 and pilot.at.z == 0,
+        "the friendly pilot's own chute still moves them"
+    )
+end
+
+function test_touchdown_beyond_the_drift_radius_keeps_the_survivor_usable()
+    setup()
+    local inst = csar_instances[1]
+
+    -- No parachute drifts kilometres past its ejection point; a touchdown
+    -- beyond the plausible drift radius is unrelated and must leave the
+    -- survivor at the ejection point with no duplicate and no resurrection.
+    fire_event(ejection_event("Eagle 1-1", 0, 0))
+    moose_spawns_survivor(inst, "Eagle 1-1", 0, 0)
+    fire_event(landing_event(6000, 0))
+
+    local pilot = survivor_of(inst, "Eagle 1-1")
+    check(
+        pilot ~= nil and pilot.at.x == 0 and pilot.at.z == 0,
+        "the far touchdown leaves the survivor at its ejection point"
+    )
+    check(alive_survivor_count(inst, "Eagle 1-1") == 1, "no duplicate survivor is spawned")
+    check(#destroyed_groups == 0, "the ejection-point survivor is not destroyed")
+
+    fire_event(landing_event(1000, 0))
+    pilot = survivor_of(inst, "Eagle 1-1")
+    check(
+        pilot ~= nil and pilot.at.x == 1000 and pilot.at.z == 0,
+        "a later close touchdown still moves the survivor"
+    )
+end
+
+function test_an_expired_ejection_does_not_steal_a_later_touchdown()
+    setup()
+    local inst = csar_instances[1]
+
+    -- A descent older than the maximum is over even if its touchdown was never
+    -- seen: the expired record must keep its survivor at the ejection point
+    -- and must not claim a later, unrelated touchdown near it.
+    fire_event(ejection_event("Eagle 1-1", 0, 0))
+    moose_spawns_survivor(inst, "Eagle 1-1", 0, 0)
+    clock = 16 * 60
+    fire_event(ejection_event("Viper 2-1", 5000, 0, { typename = "F-16C" }))
+    moose_spawns_survivor(inst, "Viper 2-1", 5000, 0, "F-16C")
+    fire_event(landing_event(100, 0))
+
+    local viper = survivor_of(inst, "Viper 2-1")
+    check(
+        viper ~= nil and viper.at.x == 100 and viper.at.z == 0,
+        "the touchdown goes to the fresh ejection, not the expired one"
+    )
+    local eagle = survivor_of(inst, "Eagle 1-1")
+    check(
+        eagle ~= nil and eagle.at.x == 0 and eagle.at.z == 0,
+        "the expired ejection's survivor stays at its ejection point"
+    )
+    check(#destroyed_groups == 1, "only the fresh ejection's survivor was replaced")
+end
+
 local function main()
     test_dynamic_survivor_spawns_visible_on_map_and_mfd()
     test_pilot_template_stays_hidden_after_the_spawn()
@@ -587,6 +675,9 @@ local function main()
     test_unattributed_touchdown_keeps_the_survivor_usable()
     test_grounded_walkout_survivor_is_not_moved()
     test_same_aircraft_double_ejection_is_recorded_once()
+    test_opposing_coalition_touchdown_leaves_the_survivor_usable()
+    test_touchdown_beyond_the_drift_radius_keeps_the_survivor_usable()
+    test_an_expired_ejection_does_not_steal_a_later_touchdown()
     print("opscsar_dynamic_survivor_test: " .. passed .. " checks passed")
 end
 

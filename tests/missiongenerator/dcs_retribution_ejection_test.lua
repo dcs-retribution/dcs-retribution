@@ -16,6 +16,10 @@
 local SCRIPT = os.getenv("DCS_RETRIBUTION_SCRIPT")
     or "resources/plugins/base/dcs_retribution.lua"
 
+-- Mission time handed to the script through the timer stub, driven by hand so
+-- expiry behaviour can be tested.
+local clock = 0
+
 local world_events = {
     S_EVENT_CRASH = 1,
     S_EVENT_DEAD = 2,
@@ -32,6 +36,7 @@ local state_handler
 local scheduled
 
 local function setup()
+    clock = 0
     state_handler = nil
     scheduled = {}
 
@@ -65,7 +70,7 @@ local function setup()
     }
     timer = {
         getTime = function()
-            return 0
+            return clock
         end,
         scheduleFunction = function(fn, args, at)
             scheduled[#scheduled + 1] = { fn = fn, at = at }
@@ -100,7 +105,7 @@ end
 
 -- S_EVENT_EJECTION: initiator is the aircraft; only its name and position at
 -- the moment of ejection are observable.
-local function ejection_event(name, x, z)
+local function ejection_event(name, x, z, coalition)
     return {
         id = world_events.S_EVENT_EJECTION,
         initiator = {
@@ -111,18 +116,24 @@ local function ejection_event(name, x, z)
             getPosition = function()
                 return { p = { x = x, y = 0, z = z } }
             end,
+            getCoalition = function()
+                return coalition
+            end,
         },
     }
 end
 
 -- S_EVENT_LANDING_AFTER_EJECTION: initiator is the parachutist; its point is
 -- where the chute touched down.
-local function landing_event(x, z)
+local function landing_event(x, z, coalition)
     return {
         id = world_events.S_EVENT_LANDING_AFTER_EJECTION,
         initiator = {
             getPoint = function()
                 return { x = x, y = 0, z = z }
+            end,
+            getCoalition = function()
+                return coalition
             end,
         },
     }
@@ -218,9 +229,10 @@ function test_a_landing_never_claims_an_already_landed_ejection()
 
     -- One aircraft ejects and its chute lands; another aircraft's landing
     -- event (a second crew member, or a duplicate delivery of the same event)
-    -- must not steal the position of the already-settled record.
+    -- must not steal the position of the already-settled record. Viper's own
+    -- touchdown is kept within a plausible parachute drift of its ejection.
     fire(ejection_event("Eagle 1-1", 0, 0))
-    fire(ejection_event("Viper 2-1", 50000, 0))
+    fire(ejection_event("Viper 2-1", 6000, 0))
     fire(landing_event(2000, 0)) -- Eagle's chute
     fire(landing_event(2100, 100)) -- Viper's chute lands near Eagle's
 
@@ -233,11 +245,79 @@ function test_a_landing_never_claims_an_already_landed_ejection()
     )
 end
 
+function test_an_opposing_coalition_touchdown_does_not_move_a_friendly_record()
+    setup()
+
+    -- A friendly pilot ejects; an enemy parachute comes down right beside the
+    -- ejection point. It must not move the friendly record, which stays usable
+    -- at its ejection position, and the friendly pilot's own chute must still
+    -- refine it afterwards.
+    fire(ejection_event("Eagle 1-1", 0, 0, 2))
+    fire(landing_event(500, 0, 1))
+
+    local eagle = record_of("Eagle 1-1")
+    check(eagle.x == 0 and eagle.z == 0, "the enemy touchdown leaves Eagle's record alone")
+    check(eagle.landed == nil, "Eagle's record is still un-landed")
+
+    fire(landing_event(1000, 0, 2))
+    check(
+        record_of("Eagle 1-1").x == 1000,
+        "Eagle's own chute still refines the record afterwards"
+    )
+end
+
+function test_a_touchdown_beyond_the_drift_radius_changes_nothing()
+    setup()
+
+    -- No parachute drifts kilometres past its ejection point; a touchdown
+    -- beyond the plausible drift radius is unrelated and must leave the
+    -- survivor at the ejection point, with no duplicate or resurrection.
+    fire(ejection_event("Eagle 1-1", 0, 0, 2))
+    fire(landing_event(6000, 0, 2))
+
+    local eagle = record_of("Eagle 1-1")
+    check(
+        eagle.x == 0 and eagle.z == 0,
+        "a touchdown beyond the drift radius keeps the ejection position"
+    )
+    check(eagle.landed == nil, "the record is still un-landed after a far touchdown")
+
+    fire(landing_event(1000, 0, 2))
+    check(
+        record_of("Eagle 1-1").x == 1000,
+        "a later close touchdown still refines the record"
+    )
+end
+
+function test_an_expired_ejection_does_not_steal_a_later_touchdown()
+    setup()
+
+    -- A descent older than the maximum is over even if its touchdown was never
+    -- seen: the expired record must keep its ejection position and must not
+    -- claim a later, unrelated touchdown near its ejection point.
+    fire(ejection_event("Eagle 1-1", 0, 0, 2))
+    clock = 16 * 60
+    fire(ejection_event("Viper 2-1", 5000, 0, 2))
+    fire(landing_event(100, 0, 2))
+
+    check(
+        record_of("Viper 2-1").x == 100,
+        "the touchdown goes to the fresh ejection, not the expired one"
+    )
+    check(
+        record_of("Eagle 1-1").x == 0 and record_of("Eagle 1-1").z == 0,
+        "the expired record keeps its ejection position"
+    )
+end
+
 local function main()
     test_touchdown_refines_the_ejection_position()
     test_concurrent_ejections_are_not_cross_attributed()
     test_touchdown_with_nothing_to_attribute_changes_nothing()
     test_a_landing_never_claims_an_already_landed_ejection()
+    test_an_opposing_coalition_touchdown_does_not_move_a_friendly_record()
+    test_a_touchdown_beyond_the_drift_radius_changes_nothing()
+    test_an_expired_ejection_does_not_steal_a_later_touchdown()
     print("dcs_retribution_ejection_test: " .. passed .. " checks passed")
 end
 

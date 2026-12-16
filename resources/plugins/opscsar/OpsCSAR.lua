@@ -554,6 +554,14 @@ local function opscsar_main()
         -- re-registered for the new position, and the survivor keeps the
         -- original aircraft's identity for same-turn delivery attribution.
         -- ------------------------------------------------------------------
+        -- A parachute drifts only a short distance from where its ejection
+        -- started; a touchdown farther away than this is unrelated to the
+        -- pending ejection and must leave the survivor where it came down.
+        local PARACHUTE_DRIFT_RADIUS = 5000
+        -- A parachute descent is over well within this much mission time;
+        -- pending ejections older than this can no longer own a touchdown.
+        local MAX_PARACHUTE_DESCENT_SECONDS = 15 * 60
+
         local pending_ejections = {}
         local ejection_recorded_at = {}
 
@@ -590,7 +598,7 @@ local function opscsar_main()
                         return
                     end
                     ejection_recorded_at[name] = now
-                    local record = { name = name }
+                    local record = { name = name, at = now }
                     local oktype, typename =
                         pcall(function() return event.initiator:getTypeName() end)
                     if oktype then
@@ -614,15 +622,43 @@ local function opscsar_main()
                     if not okpos or position == nil then
                         return
                     end
-                    -- The closest recorded ejection owns this touchdown.
+                    -- Only our own side's parachutes are attributed; an
+                    -- opposing-coalition touchdown must not move a friendly
+                    -- survivor.
+                    local okcoal, coalition =
+                        pcall(function() return event.initiator:getCoalition() end)
+                    if okcoal and coalition ~= my.coalition then
+                        return
+                    end
+                    local now = timer.getTime()
+                    -- A descent older than the maximum is over regardless of
+                    -- whether its touchdown was seen: drop the record so it
+                    -- can never steal a later, unrelated touchdown. The
+                    -- survivor stays where it was ejected.
+                    for name, record in pairs(pending_ejections) do
+                        if
+                            record.at == nil
+                            or now - record.at > MAX_PARACHUTE_DESCENT_SECONDS
+                        then
+                            pending_ejections[name] = nil
+                        end
+                    end
+                    -- The closest recorded ejection owns this touchdown, but
+                    -- only within a plausible parachute drift of its ejection
+                    -- point; a farther touchdown is unrelated and leaves the
+                    -- survivor usable at its ejection position.
                     local best_name = nil
                     local best_distance = nil
+                    local drift_squared = PARACHUTE_DRIFT_RADIUS * PARACHUTE_DRIFT_RADIUS
                     for name, record in pairs(pending_ejections) do
                         if record.x ~= nil and record.z ~= nil then
                             local dx = record.x - position.x
                             local dz = record.z - position.z
                             local distance = dx * dx + dz * dz
-                            if best_distance == nil or distance < best_distance then
+                            if
+                                distance <= drift_squared
+                                and (best_distance == nil or distance < best_distance)
+                            then
                                 best_name = name
                                 best_distance = distance
                             end
