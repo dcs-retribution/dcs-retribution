@@ -261,6 +261,9 @@ local function onEvent(event)
             local okcoal, coalition =
                 pcall(function() return event.initiator:getCoalition() end)
             local oktime, now = pcall(function() return timer.getTime() end)
+            if not oktime or type(now) ~= "number" then
+                now = nil
+            end
             local drift_squared = PARACHUTE_DRIFT_RADIUS * PARACHUTE_DRIFT_RADIUS
             local best = nil
             local best_distance = nil
@@ -271,35 +274,28 @@ local function onEvent(event)
                     -- ejection point must not move the friendly record; a
                     -- record without a coalition (impossible today) keeps the
                     -- old behaviour.
-                    if
-                        ej.coalition ~= nil
+                    local other_coalition = ej.coalition ~= nil
                         and coalition ~= nil
                         and ej.coalition ~= coalition
-                    then
-                        goto continue
-                    end
                     -- A descent older than the maximum is over regardless of
                     -- whether its touchdown was seen; the record keeps its
                     -- ejection position instead of stealing a later touchdown.
-                    if
-                        ej.at ~= nil
+                    local expired = ej.at ~= nil
                         and now ~= nil
                         and now - ej.at > MAX_PARACHUTE_DESCENT_SECONDS
-                    then
-                        goto continue
-                    end
-                    local dx = ej.x - position.x
-                    local dz = ej.z - position.z
-                    local distance = dx * dx + dz * dz
-                    if
-                        distance <= drift_squared
-                        and (best == nil or distance < best_distance)
-                    then
-                        best = ej
-                        best_distance = distance
+                    if not other_coalition and not expired then
+                        local dx = ej.x - position.x
+                        local dz = ej.z - position.z
+                        local distance = dx * dx + dz * dz
+                        if
+                            distance <= drift_squared
+                            and (best == nil or distance < best_distance)
+                        then
+                            best = ej
+                            best_distance = distance
+                        end
                     end
                 end
-                ::continue::
             end
             if best ~= nil then
                 best.x = position.x
