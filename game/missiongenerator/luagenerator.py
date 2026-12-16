@@ -399,6 +399,20 @@ class LuaGenerator:
             type_item.add_key_value("dcs_id", aircraft.dcs_id)
             type_item.add_key_value("capacity", str(max(1, aircraft.cabin_size)))
 
+        # The groups that carry client slots, by DCS group name. DCS gives the
+        # scripting engine no way to tell an unoccupied client slot from an AI
+        # aircraft, but an empty client is an abandoned airframe -- the one a
+        # pilot just walked out of, and any other empty slot on the flight --
+        # not a rescue helicopter sent for the survivor. OpsCSAR.lua uses this
+        # list to keep them out of the AI rescue paths; a crewed client flight
+        # is Ops.CSAR's to handle either way.
+        client_flights = csar_object.get_or_create_item("clientFlights")
+        for flight in self.mission_data.flights:
+            if not flight.client_units:
+                continue
+            item = client_flights.add_item()
+            item.add_key_value("groupName", flight.group_name)
+
     def inject_lua_trigger(self, contents: str, comment: str) -> None:
         trigger = TriggerStart(comment=comment)
         trigger.add_action(DoScript(String(contents)))

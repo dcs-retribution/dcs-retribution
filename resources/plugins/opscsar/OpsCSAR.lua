@@ -119,6 +119,26 @@ local function opscsar_main()
     -- Survivors this close to the one being collected come out on the same lift.
     local cluster_radius = tonumber(cfg.clusterRadius) or 0
 
+    -- The mission's client flights, by DCS group name.
+    --
+    -- DCS gives the scripting engine no way to tell an unoccupied client slot
+    -- from an AI aircraft, but Retribution generated the mission and knows
+    -- exactly which groups carry client slots. It matters because an empty
+    -- client aircraft -- the parked one a pilot just walked out of, or another
+    -- empty slot on the flight -- sits close enough to a survivor to pass
+    -- every proximity check here, and would otherwise be credited with the
+    -- pickup and used for signal smoke as if it were a rescue helicopter sent
+    -- for them. An empty client is not a tasked AI rescue flight: nobody's
+    -- rescuer until somebody is flying it, and then Ops.CSAR owns the pickup.
+    local client_flights = {}
+    if type(cfg.clientFlights) == "table" then
+        for _, flight in pairs(cfg.clientFlights) do
+            if type(flight.groupName) == "string" and flight.groupName ~= "" then
+                client_flights[flight.groupName] = true
+            end
+        end
+    end
+
     opscsar_log(
         "=== CSAR starting (default AI pickup: "
         .. (hover_extraction and "scripted hover extraction" or "DCS embark on landing")
@@ -463,12 +483,27 @@ local function opscsar_main()
         return false
     end
 
+    -- Whether this group is a human's flight at all: generated with client
+    -- slots (see client_flights above), or actually crewed right now, which
+    -- also covers helicopters MOOSE spawned at runtime for a re-occupied slot.
+    -- The AI-only checks below skip these groups entirely: a crewed flight is
+    -- Ops.CSAR's to handle, and an empty client is an abandoned airframe --
+    -- the one a pilot just walked out of -- not a rescue helicopter sent for
+    -- the survivor.
+    local function group_is_client_flight(group)
+        local name = group:getName()
+        if name ~= nil and client_flights[name] then
+            return true
+        end
+        return group_has_player(group)
+    end
+
     -- Nearest live helicopter of `side` within `radius` of the point and no higher
-    -- than `max_agl`. `ai_only` skips player-crewed flights, which Ops.CSAR owns.
+    -- than `max_agl`. `ai_only` skips client flights, which Ops.CSAR owns.
     local function helo_near(side_const, px, pz, radius, max_agl, ai_only)
         local groups = coalition.getGroups(side_const, Group.Category.HELICOPTER) or {}
         for _, group in pairs(groups) do
-            if group:isExist() and not (ai_only and group_has_player(group)) then
+            if group:isExist() and not (ai_only and group_is_client_flight(group)) then
                 for _, unit in pairs(group:getUnits() or {}) do
                     if unit:isExist() and unit:getLife() > 0 then
                         local point = unit:getPoint()
@@ -795,10 +830,13 @@ local function opscsar_main()
             if group == nil or group:getCategory() ~= Group.Category.HELICOPTER then
                 return false
             end
-            -- Crewed flights are Ops.CSAR's to handle; it reports their pickups
-            -- itself, on delivery. Asked of the whole group so an AI wingman in a
-            -- player's flight doesn't land us in the AI path.
-            return not group_has_player(group)
+            -- Client flights are never the AI path: a crewed one is Ops.CSAR's
+            -- to handle -- it reports their pickups itself, on delivery -- and
+            -- an empty one is an abandoned airframe (the one a pilot just
+            -- walked out of), not a rescue helicopter that landed for the
+            -- survivor. Asked of the whole group so an AI wingman in a player's
+            -- flight doesn't land us in the AI path either.
+            return not group_is_client_flight(group)
         end)
         return ok and result == true
     end

@@ -1424,9 +1424,14 @@ def test_ai_only_checks_are_asked_of_the_whole_group() -> None:
     # One place asks the question, and it asks it of the group.
     assert lua.count("getPlayerName") == 1
     assert "local function group_has_player(group)" in lua
-    # Both consumers go through it: the proximity scan and the LZ event handler.
-    assert "not (ai_only and group_has_player(group))" in lua
-    assert "return not group_has_player(group)" in lua
+    # The group question sits behind the client-flight check -- an empty client
+    # is an abandoned airframe, not a rescuer -- and both consumers go through
+    # that: the proximity scan and the LZ event handler.
+    assert "local function group_is_client_flight(group)" in lua
+    assert lua.count("group_is_client_flight(group)") == 3
+    assert "return group_has_player(group)" in lua
+    assert "not (ai_only and group_is_client_flight(group))" in lua
+    assert "return not group_is_client_flight(group)" in lua
 
 
 def test_boarded_hook_resolves_the_pilot_from_our_own_list() -> None:
@@ -1487,9 +1492,7 @@ def test_replacement_helicopter_does_not_inherit_passengers() -> None:
     birth, the replacement's delivery would credit (and report home) pilots who
     were lost with the helicopter it replaced."""
     lua = _opscsar_lua()
-    birth = lua.split("local birth_events = {}")[1].split("world.addEventHandler")[
-        0
-    ]
+    birth = lua.split("local birth_events = {}")[1].split("world.addEventHandler")[0]
     assert "onboard[name] = nil" in birth
     assert "birth_gen_by_name[name] = (birth_gen_by_name[name] or 0) + 1" in birth
 
@@ -2258,6 +2261,45 @@ def test_generate_csar_data_serializes_and_evaluates() -> None:
             blue=True,
         )
     }
+    # A flight with a client slot, generated under its real DCS group name.
+    # OpsCSAR.lua uses the group names to keep abandoned client aircraft --
+    # the parked one a pilot just walked out of, and other empty slots -- out
+    # of the AI rescue paths, because DCS cannot tell an empty client slot
+    # from an AI aircraft at runtime.
+    from datetime import timedelta
+
+    from game.missiongenerator.aircraft.flightdata import FlightData
+
+    lead_unit = cast(
+        Any,
+        SimpleNamespace(
+            is_human=lambda: True,
+            callsign_as_str=lambda: "Enfield 11",
+            callsign_is_western=True,
+        ),
+    )
+    mission_data.flights = [
+        FlightData(
+            package=MagicMock(),
+            aircraft_type=MagicMock(),
+            squadron=MagicMock(),
+            flight_type=MagicMock(),
+            units=[lead_unit],
+            size=1,
+            friendly=Player.BLUE,
+            departure_delay=timedelta(seconds=0),
+            departure=MagicMock(),
+            arrival=MagicMock(),
+            divert=None,
+            waypoints=[],
+            intra_flight_channel=MagicMock(),
+            bingo_fuel=None,
+            joker_fuel=None,
+            custom_name=None,
+            laser_codes=[None],
+            group_name="Rescuee Pilot CSAR|15|7|UH-60A|",
+        )
+    ]
     generator = LuaGenerator.__new__(LuaGenerator)
     generator.game = game
     generator.mission_data = mission_data
@@ -2312,6 +2354,9 @@ def test_generate_csar_data_serializes_and_evaluates() -> None:
     # Decided per pilot, not per mission, so a survivor in the water can be
     # hoisted out of a mission that otherwise uses landing pickups.
     assert csar.downedPilots[1].hoverExtraction == "true"
+    # The group names that carry client slots, which OpsCSAR.lua uses to refuse
+    # an abandoned client aircraft as a rescuer.
+    assert csar.clientFlights[1].groupName == "Rescuee Pilot CSAR|15|7|UH-60A|"
     rescue_ids = {
         csar.rescueTypes[i].dcs_id for i in range(1, len(csar.rescueTypes) + 1)
     }
