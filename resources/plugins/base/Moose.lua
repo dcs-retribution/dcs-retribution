@@ -79684,22 +79684,33 @@ end
 end
 end
 for groupname,unitNames in pairs(_unitsByGroup)do
-if self.addedTo[groupname]==nil then
-self.addedTo[groupname]=true
+-- The menu belongs to the whole DCS group, but clients can join or re-slot
+-- into a previously uncrewed aircraft at any time, so gate the bookkeeping
+-- per unit, not per group: a later joiner still gets its own labelled
+-- commands added to the shared menu instead of being skipped because the
+-- group had already been served for the first joiner.
+self.addedTo[groupname]=self.addedTo[groupname]or{}
+local _newUnits={}
+for _,_unitName in ipairs(unitNames)do
+if self.addedTo[groupname][_unitName]==nil then
+table.insert(_newUnits,_unitName)
+self.addedTo[groupname][_unitName]=true
+end
+end
+if #_newUnits>0 then
 local _group=GROUP:FindByName(groupname)
 local menuname=self.topmenuname or"CSAR"
 local _rootPath=MENU_GROUP:New(_group,menuname)
--- The menu belongs to the whole DCS group, so with several players in
--- one flight every command must name the aircraft it acts on and be
--- bound to that aircraft's unit. Unlabelled commands all drove the
--- first aircraft, whatever their crew thought they had clicked.
+-- Every command must name the aircraft it acts on and be bound to that
+-- aircraft's unit. Unlabelled commands all drove the first aircraft,
+-- whatever their crew thought they had clicked.
 local _lastCommand
-for _,_unitName in ipairs(unitNames)do
+for _,_unitName in ipairs(_newUnits)do
 local _label=self:_GetCustomCallSign(_unitName)
-_rootMenu1=MENU_GROUP_COMMAND:New(_group,"List Active CSAR (".._label..")",_rootPath,self._DisplayActiveSAR,self,_unitName)
-_rootMenu2=MENU_GROUP_COMMAND:New(_group,"Check Onboard (".._label..")",_rootPath,self._CheckOnboard,self,_unitName)
-_rootMenu3=MENU_GROUP_COMMAND:New(_group,"Request Signal Flare (".._label..")",_rootPath,self._SignalFlare,self,_unitName)
-_rootMenu4=MENU_GROUP_COMMAND:New(_group,"Request Smoke (".._label..")",_rootPath,self._Reqsmoke,self,_unitName)
+local _rootMenu1=MENU_GROUP_COMMAND:New(_group,"List Active CSAR (".._label..")",_rootPath,self._DisplayActiveSAR,self,_unitName)
+local _rootMenu2=MENU_GROUP_COMMAND:New(_group,"Check Onboard (".._label..")",_rootPath,self._CheckOnboard,self,_unitName)
+local _rootMenu3=MENU_GROUP_COMMAND:New(_group,"Request Signal Flare (".._label..")",_rootPath,self._SignalFlare,self,_unitName)
+local _rootMenu4=MENU_GROUP_COMMAND:New(_group,"Request Smoke (".._label..")",_rootPath,self._Reqsmoke,self,_unitName)
 if self.AllowIRStrobe then
 _rootMenu4=MENU_GROUP_COMMAND:New(_group,"Request IR Strobe (".._label..")",_rootPath,self._ReqIRStrobe,self,_unitName)
 end
