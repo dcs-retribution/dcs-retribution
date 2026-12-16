@@ -233,16 +233,34 @@ local function onEvent(event)
     if event.id == world.event.S_EVENT_LANDING_AFTER_EJECTION and event.initiator then
         local posOk, position = pcall(function() return event.initiator:getPoint() end)
         if posOk and position then
-            -- Refine the most recent ejection that has no landing position yet.
-            for i = #ejection_events, 1, -1 do
+            -- Attribute the touchdown to the un-landed ejection it is closest
+            -- to. Chutes drift, but unrelated concurrent ejections are
+            -- typically far apart while a parachute lands within drift
+            -- distance of its own ejection point, so the closest match is the
+            -- right one; the old most-recent-un-landed rule handed every
+            -- touchdown to whichever aircraft ejected last. With nothing
+            -- un-landed to attribute, the records keep their ejection
+            -- positions, which still places a usable survivor after the
+            -- mission.
+            local best = nil
+            local best_distance = nil
+            for i = 1, #ejection_events do
                 local ej = ejection_events[i]
-                if not ej.landed then
-                    ej.x = position.x
-                    ej.z = position.z
-                    ej.landed = true
-                    dirty_state = true
-                    break
+                if not ej.landed and ej.x ~= nil and ej.z ~= nil then
+                    local dx = ej.x - position.x
+                    local dz = ej.z - position.z
+                    local distance = dx * dx + dz * dz
+                    if best == nil or distance < best_distance then
+                        best = ej
+                        best_distance = distance
+                    end
                 end
+            end
+            if best ~= nil then
+                best.x = position.x
+                best.z = position.z
+                best.landed = true
+                dirty_state = true
             end
         end
     end

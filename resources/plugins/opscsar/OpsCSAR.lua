@@ -454,6 +454,159 @@ local function opscsar_main()
             return group, alias
         end
 
+        -- ------------------------------------------------------------------
+        -- Airborne live rescue location. MOOSE spawns a dynamic survivor at
+        -- the ejection point immediately, but the parachute drifts and
+        -- touches down kilometres away -- and that touchdown is what a
+        -- rescuer actually saw. Record airborne ejections for this side, and
+        -- when the parachute lands, move the survivor to the touchdown
+        -- point.
+        --
+        -- DCS offers no way to link a landing-after-ejection back to the
+        -- aircraft it came from (the parachutist carries no usable identity),
+        -- so the touchdown is attributed to the closest unclaimed recorded
+        -- ejection. Unrelated concurrent ejections are typically far apart
+        -- while a chute lands within drift distance of its own ejection
+        -- point, so the closest match is the right one in practice. When no
+        -- recorded ejection is left to attribute, the landing is ignored and
+        -- the survivor stays where it is -- MOOSE's ejection-point spawn, or
+        -- Retribution's own post-mission placement, keeps a usable survivor
+        -- either way. The move reuses MOOSE's own _AddCsar, so water
+        -- touchdowns still get wet feet, the ADF beacon and the F10 menu are
+        -- re-registered for the new position, and the survivor keeps the
+        -- original aircraft's identity for same-turn delivery attribution.
+        -- ------------------------------------------------------------------
+        local pending_ejections = {}
+        local ejection_recorded_at = {}
+
+        local ejection_touchdown_events = {}
+        function ejection_touchdown_events:onEvent(event)
+            pcall(function()
+                if event == nil or event.initiator == nil then
+                    return
+                end
+                if event.id == world.event.S_EVENT_EJECTION then
+                    -- Walking out of a parked aircraft also fires an ejection
+                    -- event; MOOSE spawns that survivor at the aircraft
+                    -- itself, which is already where the pilot is. Only a
+                    -- genuinely airborne ejection leaves a parachute that
+                    -- drifts away from where it started.
+                    local ok, airborne = pcall(function()
+                        return event.initiator:inAir()
+                    end)
+                    if ok and airborne == false then
+                        return
+                    end
+                    local group = event.initiator:getGroup()
+                    if group == nil or group:getCoalition() ~= my.coalition then
+                        return
+                    end
+                    local name = event.initiator:getName()
+                    if name == nil then
+                        return
+                    end
+                    local now = timer.getTime()
+                    -- PilotDead can accompany Ejection for the same crew;
+                    -- record each aircraft once.
+                    if now - (ejection_recorded_at[name] or -math.huge) < 10 then
+                        return
+                    end
+                    ejection_recorded_at[name] = now
+                    local record = { name = name }
+                    local oktype, typename =
+                        pcall(function() return event.initiator:getTypeName() end)
+                    if oktype then
+                        record.typename = typename
+                    end
+                    local okcountry, country =
+                        pcall(function() return event.initiator:getCountry() end)
+                    if okcountry then
+                        record.country = country
+                    end
+                    local okpos, position =
+                        pcall(function() return event.initiator:getPoint() end)
+                    if okpos and position then
+                        record.x = position.x
+                        record.z = position.z
+                    end
+                    pending_ejections[name] = record
+                elseif event.id == world.event.S_EVENT_LANDING_AFTER_EJECTION then
+                    local okpos, position =
+                        pcall(function() return event.initiator:getPoint() end)
+                    if not okpos or position == nil then
+                        return
+                    end
+                    -- The closest recorded ejection owns this touchdown.
+                    local best_name = nil
+                    local best_distance = nil
+                    for name, record in pairs(pending_ejections) do
+                        if record.x ~= nil and record.z ~= nil then
+                            local dx = record.x - position.x
+                            local dz = record.z - position.z
+                            local distance = dx * dx + dz * dz
+                            if best_distance == nil or distance < best_distance then
+                                best_name = name
+                                best_distance = distance
+                            end
+                        end
+                    end
+                    if best_name == nil then
+                        return
+                    end
+                    local record = pending_ejections[best_name]
+                    -- The parachute has touched down, so this ejection's
+                    -- drift is over either way: consume the record before
+                    -- deciding what to do, so a stale record can never steal
+                    -- a later, unrelated touchdown.
+                    pending_ejections[best_name] = nil
+                    -- Only move a survivor MOOSE actually spawned for this
+                    -- ejection. With no such survivor there is nothing to
+                    -- duplicate; Retribution places one after the mission.
+                    local entry = nil
+                    for _, pilot in pairs(my.downedPilots) do
+                        if
+                            pilot.originalUnit == best_name
+                            and pilot.alive ~= false
+                            and pilot.group ~= nil
+                            and pilot.group:isExist()
+                        then
+                            entry = pilot
+                        end
+                    end
+                    if entry == nil then
+                        return
+                    end
+                    opscsar_log(
+                        "Moving the survivor of "
+                            .. best_name
+                            .. " to their parachute touchdown."
+                    )
+                    local coord = COORDINATE:NewFromVec3({
+                        x = position.x,
+                        y = position.y or 0,
+                        z = position.z,
+                    })
+                    -- Spawn the replacement first: if MOOSE cannot spawn at
+                    -- the touchdown, the original survivor stays where it is
+                    -- rather than being destroyed for nothing.
+                    my:_AddCsar(
+                        my.coalition,
+                        record.country,
+                        coord,
+                        record.typename,
+                        record.name,
+                        entry.player ~= "" and entry.player or nil,
+                        my:_GenerateADFFrequency(),
+                        my.suppressmessages,
+                        "none"
+                    )
+                    entry.group:Destroy(false)
+                    my:_RemoveNameFromDownedPilots(entry.name)
+                end
+            end)
+        end
+        world.addEventHandler(ejection_touchdown_events)
+
         opscsar_log(side_name .. " Ops.CSAR started (template=" .. template .. ")")
         return my
     end
