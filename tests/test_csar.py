@@ -25,6 +25,7 @@ from game.dcs.aircrafttype import AircraftType
 from game.missiongenerator.aircraft.waypoints.pydcswaypointbuilder import (
     PydcsWaypointBuilder as _PydcsWaypointBuilder,
 )
+from game.radio.radios import RadioRegistry
 from game.sim.missionresultsprocessor import MissionResultsProcessor
 from game.squadrons.csarservice import CsarService
 from game.squadrons.downedpilot import DownedPilot
@@ -2349,6 +2350,10 @@ def test_generate_csar_data_serializes_and_evaluates() -> None:
     generator = LuaGenerator.__new__(LuaGenerator)
     generator.game = game
     generator.mission_data = mission_data
+    generator.radio_registry = RadioRegistry()
+    # The beacon allocator reads the terrain's beacon catalog; point the game at
+    # the real Caucasus terrain so the assignment comes from real data.
+    game.theater.terrain.name = "caucasus"
 
     lua_data = LuaData("dcsRetribution")
     generator.generate_csar_data(lua_data)
@@ -2415,6 +2420,9 @@ def test_generate_csar_data_serializes_and_evaluates() -> None:
         csar.aiPilots[2].unitName == "Downed pilot: O'Brien's Barn|15|7|F-15C| Pilot #2"
     )
     assert csar.aiPilots[2].pilot == "Billy 'Hawk' Ames"
+    # The mission's chosen clear ADF channel, in Hz. The test game is a mock, so
+    # assert it is a plausible in-band value rather than a specific channel.
+    assert int(csar.downedPilots[1].beaconHertz) > 0
     rescue_ids = {
         csar.rescueTypes[i].dcs_id for i in range(1, len(csar.rescueTypes) + 1)
     }

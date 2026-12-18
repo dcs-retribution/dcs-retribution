@@ -735,15 +735,35 @@ local function opscsar_main()
     -- Registers an already-placed pilot group with Ops.CSAR. This is the tail of
     -- CSAR:_AddCsar with the spawn removed, so the player experience (ADF beacon,
     -- MAYDAY call, F10 menu, boarding) is identical to a MOOSE-spawned pilot.
-    local function register_with_ops_csar(instance, group, uuid, description, typename)
+    --
+    -- The beacon frequency is assigned by Retribution at generation time: it is
+    -- the one clear ADF channel left, more than 10 kHz from every terrain beacon
+    -- and reserved mission frequency (see game/missiongenerator/csarbeacon.py).
+    -- beaconHertz of 0 means the band is exhausted: emit no beacon at all rather
+    -- than falling back to a possibly-conflicting channel, and let MOOSE skip
+    -- frequency announcements for this pilot. The pilot stays fully rescuable.
+    local function register_with_ops_csar(instance, group, uuid, description, typename, beacon_hertz)
         if instance == nil or group == nil then
             return false
         end
         local ok, err = pcall(function()
-            local freq = instance:_GenerateADFFrequency() or 333000
+            local freq = tonumber(beacon_hertz) or 0
             local beacon_name = uuid .. "-" .. math.random(1, 10000)
             if freq ~= 0 then
                 instance:_AddBeaconToGroup(group, freq, beacon_name)
+                -- MOOSE's live-ejection path (_EventHandler -> _GenerateADFFrequency)
+                -- draws from FreeVHFFrequencies and would happily reuse an active
+                -- survivor's channel. Track the assigned channels as used so the
+                -- live allocator skips them while the beacon is transmitting;
+                -- MOOSE's own release path (_AddBeaconToGroup with a nil group)
+                -- puts them back once the survivor is gone.
+                table.insert(instance.UsedVHFFrequencies, freq)
+                for i, candidate in ipairs(instance.FreeVHFFrequencies) do
+                    if math.abs(candidate - freq) <= 10000 then
+                        table.remove(instance.FreeVHFFrequencies, i)
+                        break
+                    end
+                end
             end
             instance:_AddSpecialOptions(group)
             instance:_CreateDownedPilotTrack(
@@ -1373,7 +1393,8 @@ local function opscsar_main()
                         moose_group,
                         dp.id,
                         dp.description or "Downed pilot",
-                        dp.aircraft or "Pilot"
+                        dp.aircraft or "Pilot",
+                        dp.beaconHertz
                     ) then
                         registered = registered + 1
                     end
