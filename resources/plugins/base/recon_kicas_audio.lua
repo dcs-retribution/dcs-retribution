@@ -16,17 +16,17 @@ recon_kicas_audio = {
 
 local AUDIO_PATH = "l10n/DEFAULT/"
 local AUDIO_CLIPS = {
-    report_acknowledged = { file = "dr_recon_kicas_report_acknowledged.ogg", duration = 2.15 },
-    clearance_prompt = { file = "dr_recon_kicas_clearance_prompt.ogg", duration = 5.53 },
-    clearance_safe = { file = "dr_recon_kicas_clearance_safe.ogg", duration = 5.14 },
-    clearance_unsafe = { file = "dr_recon_kicas_clearance_unsafe.ogg", duration = 3.54 },
-    reprimand = { file = "dr_recon_kicas_reprimand.ogg", duration = 5.75 },
+    report_acknowledged = { file = "dr_recon_kicas_report_acknowledged.ogg", duration = 2.11 },
+    clearance_prompt = { file = "dr_recon_kicas_clearance_prompt.ogg", duration = 5.13 },
+    clearance_safe = { file = "dr_recon_kicas_clearance_safe.ogg", duration = 4.90 },
+    clearance_unsafe = { file = "dr_recon_kicas_clearance_unsafe.ogg", duration = 3.39 },
+    reprimand = { file = "dr_recon_kicas_reprimand.ogg", duration = 5.47 },
     attack_ordered = { file = "dr_recon_kicas_attack_ordered.ogg", duration = 2.79 },
     recall = { file = "dr_recon_kicas_recall.ogg", duration = 5.96 },
     attack_complete = { file = "dr_recon_kicas_attack_complete.ogg", duration = 3.16 },
     winchester = { file = "dr_recon_kicas_winchester.ogg", duration = 4.89 },
     rejoin = { file = "dr_recon_kicas_rejoin.ogg", duration = 1.89 },
-    wingmen_lost = { file = "dr_recon_kicas_wingmen_lost.ogg", duration = 4.23 }
+    wingmen_lost = { file = "dr_recon_kicas_wingmen_lost.ogg", duration = 4.18 }
 }
 
 function recon_kicas_audio.configure(frequency_mhz, origin_vec3)

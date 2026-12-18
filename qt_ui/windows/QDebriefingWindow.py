@@ -115,7 +115,7 @@ class QDebriefingWindow(QDialog):
         if any(getattr(record, "qualifies", False) for record in collateral_records):
             layout.addWidget(
                 QLabel(
-                    "Overlord reprimand: protected civilian buildings were destroyed. "
+                    "Warden reprimand: protected civilian buildings were destroyed. "
                     "Normal coalition income for this turn is forfeited."
                 )
             )

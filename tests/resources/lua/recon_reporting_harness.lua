@@ -481,7 +481,7 @@ end
 local function prompt_message_count()
     local count = 0
     for _, msg in ipairs(messages) do
-        if string.find(msg.text, "Check in with Overlord", 1, true) then
+        if string.find(msg.text, "Check in with Warden", 1, true) then
             count = count + 1
         end
     end
@@ -501,7 +501,7 @@ end
 
 local function invoke_checkin(group_id)
     for _, cmd in pairs(menus.commands) do
-        if cmd.group == group_id and cmd.label == "Check in with Overlord" then
+        if cmd.group == group_id and cmd.label == "Check in with Warden" then
             cmd.fn()
             return true
         end
@@ -588,13 +588,13 @@ local phase1 = {
     scheduled = #scheduled,
     messages = #messages,
     removals = #menus.removals,
-    checkin_commands = #command_tokens_for(42, "Check in with Overlord"),
+    checkin_commands = #command_tokens_for(42, "Check in with Warden"),
 }
 assert(#phase1.labels == 3, "expected shared check-in plus reports for sites A and B, got: "
     .. table.concat(phase1.labels, " | "))
 -- The stub's terrain LOS flag is global, so site B (~9.9 km, within the 10 NM
 -- visual range) is also visually detected here; site A still sorts first.
-assert(phase1.labels[1] == "Check in with Overlord",
+assert(phase1.labels[1] == "Check in with Warden",
     "contacts alone should surface the shared check-in command, got: "
     .. tostring(phase1.labels[1]))
 assert(string.find(phase1.labels[2], "SA-10", 1, true) ~= nil,
@@ -603,7 +603,7 @@ assert(string.find(phase1.labels[2], "SA-10 TEL", 1, true) ~= nil,
     "visual identification should collect all visible unit types, got: " .. tostring(phase1.labels[2]))
 assert(string.find(phase1.labels[2], "unknown", 1, true) == nil,
     "visually identified site should not label its units unknown")
-assert(#command_tokens_for(42, "Check in with Overlord") == 1,
+assert(#command_tokens_for(42, "Check in with Warden") == 1,
     "exactly one check-in command may exist for the flight")
 assert(phase1.messages == 0, "still at the closest JOIN approach: no prompt yet, got: "
     .. tostring(phase1.messages))
@@ -643,7 +643,7 @@ phase1.removals_after_resubmit_poll = #menus.removals
 assert(#phase1.labels_after_resubmit_poll == 2,
     "after submission the check-in command and site B report should remain, got: "
     .. table.concat(phase1.labels_after_resubmit_poll, " | "))
-assert(phase1.labels_after_resubmit_poll[1] == "Check in with Overlord",
+assert(phase1.labels_after_resubmit_poll[1] == "Check in with Warden",
     "the shared check-in command must survive site A submission, got: "
     .. tostring(phase1.labels_after_resubmit_poll[1]))
 assert(string.find(phase1.labels_after_resubmit_poll[2], "SA-8", 1, true) ~= nil,
@@ -669,10 +669,10 @@ STUB_AI_TARGETS = {
 recon_reporting.poll()
 
 local phase2 = { labels = command_labels() }
-phase2.checkin_commands = #command_tokens_for(42, "Check in with Overlord")
+phase2.checkin_commands = #command_tokens_for(42, "Check in with Warden")
 assert(#messages == 2, "departure from JOIN must prompt exactly once so far, got: "
     .. tostring(#messages))
-assert(string.find(messages[2].text, "Check in with Overlord", 1, true) ~= nil,
+assert(string.find(messages[2].text, "Check in with Warden", 1, true) ~= nil,
     "prompt should point at the check-in command, got: " .. tostring(messages[2].text))
 assert(messages[2].msgFor.units[1] == "Recon 1-1",
     "prompt must target the flight's occupied player units")
@@ -691,7 +691,7 @@ assert(phase2.removals_after_repoll == phase2.removals_after_prompt,
 
 assert(#phase2.labels == 3, "expected check-in, radar (site B) and AI (site C) contacts, got: "
     .. table.concat(phase2.labels, " | "))
-assert(#command_tokens_for(42, "Check in with Overlord") == 1,
+assert(#command_tokens_for(42, "Check in with Warden") == 1,
     "prompt must not duplicate the shared check-in command")
 
 -- Site B by radar remains unsubmitted for the rejoin check; rule 2 identifies it.
@@ -739,12 +739,12 @@ dead_events[#dead_events + 1] = "Target human flown lost"
 local messages_before_rejoin = #messages
 recon_reporting.poll()
 local phase4 = { labels = command_labels() }
-phase4.checkin_commands = #command_tokens_for(42, "Check in with Overlord")
+phase4.checkin_commands = #command_tokens_for(42, "Check in with Warden")
 -- Site B was never submitted, so it is offered again; A and C must not. The
 -- departure prompt already fired in phase 2, so rejoining must not repeat it.
 assert(#phase4.labels == 2, "rejoin should offer the shared check-in plus site B, got: "
     .. table.concat(phase4.labels, " | "))
-assert(phase4.labels[1] == "Check in with Overlord",
+assert(phase4.labels[1] == "Check in with Warden",
     "the shared check-in command must return on rejoin, got: "
     .. tostring(phase4.labels[1]))
 assert(string.find(phase4.labels[2], "SA-8", 1, true) ~= nil,
@@ -753,14 +753,14 @@ assert(string.find(phase4.labels[2], "SA-8", 1, true) ~= nil,
 phase4.messages_before_checkin = #messages
 assert(phase4.messages_before_checkin == messages_before_rejoin,
     "rejoin must not repeat the departure prompt")
-assert(#command_tokens_for(42, "Check in with Overlord") == 1,
+assert(#command_tokens_for(42, "Check in with Warden") == 1,
     "both occupied players must share exactly one check-in command")
 
 -- Check in via the registered F10 command: one ack reaching every occupied
 -- player of the flight.
 local checkin_handler
 for _, cmd in pairs(menus.commands) do
-    if cmd.group == 42 and cmd.label == "Check in with Overlord" then
+    if cmd.group == 42 and cmd.label == "Check in with Warden" then
         checkin_handler = cmd.fn
     end
 end
@@ -931,7 +931,7 @@ local phase4d = {
     root_after_contacts = root_present(63),
     labels = command_labels_for(63),
 }
-assert(phase4d.root_after_contacts, "contacts must build the Overlord root")
+assert(phase4d.root_after_contacts, "contacts must build the Warden root")
 assert(#phase4d.labels == 2, "contacts offer check-in plus the site report, got: "
     .. table.concat(phase4d.labels, " | "))
 

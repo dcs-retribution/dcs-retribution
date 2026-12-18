@@ -177,7 +177,7 @@ class ReportingMetadataGenerator:
     def _join_point(self, flight_data: FlightData) -> tuple[float | None, float | None]:
         """Map position of the flight's JOIN waypoint, if one exists.
 
-        The runtime uses it to prompt the flight's Overlord check-in once,
+        The runtime uses it to prompt the flight's Warden check-in once,
         when the occupied players depart the JOIN point. Flights without a
         JOIN waypoint (e.g. airstarts near the patrol area) get no prompt
         position and the runtime never prompts.

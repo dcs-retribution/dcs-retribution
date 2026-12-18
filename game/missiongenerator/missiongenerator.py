@@ -391,9 +391,7 @@ class MissionGenerator:
         ]
         for gen in gens:
             if mission_data.recon_kicas_frequency is not None:
-                gen.add_comm(
-                    "Overlord (Recon/KICAS)", mission_data.recon_kicas_frequency
-                )
+                gen.add_comm("Warden (Recon/KICAS)", mission_data.recon_kicas_frequency)
             for dynamic_runway in mission_data.runways:
                 gen.add_dynamic_runway(dynamic_runway)
 

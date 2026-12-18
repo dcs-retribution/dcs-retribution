@@ -222,7 +222,7 @@ class MissionResultsProcessor:
         if any(record.qualifies for record in debriefing.collateral_results):
             self.game.blue.mark_collateral_forfeiture(self.game.turn)
             self.game.message(
-                "Overlord reprimand",
+                "Warden reprimand",
                 "Protected civilian buildings were destroyed by a KICAS flight. "
                 "Normal coalition income for this turn is forfeited.",
             )

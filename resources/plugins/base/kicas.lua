@@ -315,7 +315,7 @@ local notify
 function kicas.reprimand(group_id)
     local flight = state._flights[group_id]
     if flight then
-        notify(flight, "Overlord: collateral damage confirmed. Cease fire.", "reprimand")
+        notify(flight, "Warden: collateral damage confirmed. Cease fire.", "reprimand")
     end
 end
 
@@ -472,7 +472,7 @@ local function rebuild_flight_menu(flight)
         return
     end
     local ok_root, root = pcall(missionCommands.addSubMenuForGroup,
-        flight.group_id, "Overlord Strike")
+        flight.group_id, "Warden Strike")
     if not ok_root or root == nil then
         return
     end
@@ -589,7 +589,7 @@ function kicas.on_engage_pressed(group_id, site_uuid, target_name)
     if not pushed_any then
         -- Nothing was tasked (no AI wingmen available); do not enter the
         -- attack state or arm an unused stop flag.
-        notify(flight, "Overlord: no AI wingmen available for that attack.",
+        notify(flight, "Warden: no AI wingmen available for that attack.",
             "no_eligible_threats")
         return
     end
@@ -613,7 +613,7 @@ function kicas.on_safe_pressed(group_id, site_uuid)
     flight.clearances[site_uuid] = "safe"
     -- SAFE is a player judgment recorded here; it must not touch any player's
     -- weapons or ROE, and it does not itself order an attack.
-    notify(flight, "Overlord: copy SAFE. Attack commands available for the reported threats.",
+    notify(flight, "Warden: copy SAFE. Attack commands available for the reported threats.",
         "clearance_safe")
     rebuild_flight_menu(flight)
 end
@@ -625,7 +625,7 @@ function kicas.on_unsafe_pressed(group_id, site_uuid)
         return
     end
     flight.clearances[site_uuid] = "unsafe"
-    notify(flight, "Overlord: holding. Wingmen withheld for that contact.",
+    notify(flight, "Warden: holding. Wingmen withheld for that contact.",
         "clearance_unsafe")
     rebuild_flight_menu(flight)
 end
@@ -678,11 +678,11 @@ local function on_report_submitted(group_id, _flight_name, site_uuid,
     flight.clearances[site_uuid] = "unanswered"
     if #surviving_reported_threats(flight, site_uuid) > 0 then
         notify(flight,
-            "Overlord: report received. Is the area safe to attack? Answer SAFE or UNSAFE.",
+            "Warden: report received. Is the area safe to attack? Answer SAFE or UNSAFE.",
             "clearance_prompt")
     else
         notify(flight,
-            "Overlord: report received. No strike-eligible threats remain at that contact.",
+            "Warden: report received. No strike-eligible threats remain at that contact.",
             "no_eligible_threats")
     end
     rebuild_flight_menu(flight)
@@ -782,7 +782,7 @@ function kicas.tick()
                 rebuild_flight_menu(flight)
             elseif not attack_wingmen_alive(flight) then
                 end_attack(flight,
-                    "Overlord: attack wingmen are gone. Attack ended.",
+                    "Warden: attack wingmen are gone. Attack ended.",
                     "wingmen_lost")
                 rebuild_flight_menu(flight)
             elseif attack_is_winchester(flight) then

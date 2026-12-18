@@ -92,7 +92,7 @@ def test_visual_report_payload(harness_output: dict[str, Any]) -> None:
     # Submitted Site A is removed and not re-offered; the shared check-in
     # command and the never-submitted Site B report remain.
     remaining = as_seq(harness_output["phase1"]["labels_after_resubmit_poll"])
-    assert remaining == ["Check in with Overlord", "Report contact: SA-8"]
+    assert remaining == ["Check in with Warden", "Report contact: SA-8"]
     assert harness_output["phase1"]["checkin_commands"] == 1
 
 
@@ -131,7 +131,7 @@ def test_occupancy_loss_removes_menu_and_fires_hook(
 
 def test_rejoin_reoffers_only_unsubmitted_sites(harness_output: dict[str, Any]) -> None:
     labels = as_seq(harness_output["phase4"]["labels"])
-    assert labels == ["Check in with Overlord", "Report contact: SA-8"]
+    assert labels == ["Check in with Warden", "Report contact: SA-8"]
     # Checking in removes the shared command; the site B report stays.
     after_checkin = as_seq(harness_output["phase4"]["labels_after_checkin"])
     assert after_checkin == ["Report contact: SA-8"]

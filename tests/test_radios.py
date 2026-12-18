@@ -57,7 +57,7 @@ def test_can_tune_rejects_out_of_range_frequency() -> None:
 def test_can_tune_requires_matching_modulation() -> None:
     arc_186_fm = get_radio("AN/ARC-186(V) FM")
     # The AN/ARC-186(V) FM covers 30-88 MHz with FM only, so it can never
-    # tune a UHF AM frequency like the shared Overlord frequency.
+    # tune a UHF AM frequency like the shared Warden frequency.
     assert not arc_186_fm.can_tune(MHz(250, modulation=Modulation.AM))
     assert not arc_186_fm.can_tune(MHz(50, modulation=Modulation.AM))
     assert arc_186_fm.can_tune(MHz(50, modulation=Modulation.FM))

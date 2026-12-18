@@ -6,6 +6,24 @@
 * **[Missions]** Recon/KICAS contact-reporting menus are no longer rebuilt (removed and re-added) every poll tick, so F10 > Overlord Intel entries stay selectable while no new contacts are found.
 
 ## Features/Improvements
+* **[Missions]** The scripted Recon/KICAS reporting controller is now called Warden, so pilots can distinguish it from native AWACS Overlord: the briefing/kneeboard radio entry, F10 > Warden Intel and Warden Strike menus, check-in prompts, runtime radio messages, the KICAS "Warden reprimand" in the debriefing window, and the bundled spoken radio clips all use the new callsign. Radio frequencies, presets and playback behavior are unchanged; existing mission archives keep their old recordings.
+* **[Mission Generator]** Motorpool target missions now match their mission-type counterparts: STRIKE keeps one player target waypoint per parked vehicle with one AI bombing task per vehicle at ingress; BAI gets a single player target-area waypoint with one AI engage task per unit-type group at ingress; armed recon gets a single player target waypoint with a garage-centered engagement zone sized to a full 5x5 parked grid plus 20 m, independent of the configured engagement range.
+* **[Campaign]** Search & Rescue is now campaign-persistent: downed pilots stay on the map across turns, can be rescued by player or AI CSAR flights, and otherwise expire to MIA or become POWs (freeing their camp returns them). Survivors appear on the map and in the debrief, old saves opt existing squadrons in automatically, and rescue/recovery state survives save/reload.
+* **[Plugins]** Lua plugin settings can now expose drop-down choices in the UI, not just on/off toggles.
+* **[Plugins]** Airboss now supports multiple carriers per mission (relay/rescue helo, tanker and AWACS are wired to the right carrier), and each carrier's SRS transmissions follow its rescue helo instead of freezing at spawn.
+* **[UI]** Revised the mission start screen instructions.
+
+* **[Mission Generator]** Per-squadron QRA interceptor reserve: OPFOR (and opt-in OWNFOR) squadrons scramble in-air interceptors via the Moose AI_A2A_DISPATCHER against incoming air-to-ground raids detected by the IADS/EWR network. Scramble/engage radius, spawn altitude, grouping, and radio callouts are campaign-doctrine settings.
+* **[Mission Generator]** Keep carriers and LHAs clear of the shore during movement and mission generation, with configurable standoff warnings.
+* **[UX]** Add per-tanker orbit-speed controls with Auto and bounded manual KIAS modes.
+* **[Mission Generation]** Carriers now steer for approximately 25 kt of wind over the angled landing deck with near-zero crosswind; ship definitions support a `landing_deck_angle` offset.
+* **[UX]** Add per-tanker orbit-speed controls with Auto and bounded manual KIAS modes.
+* **[Mission Generator]** F-14BU Tomcat loads up to 8 preplanned strike targets into the DTC as ST1–ST8, with matching kneeboard labels.
+* **[Ground Forces]** Enable OPFOR ground-unit transfers and buy/sell management behind the OPFOR cheat setting.
+* **[Kneeboard]** Add route maps and nearby VOR/NDB directories to player helicopter kneeboards.
+* **[Modding]** Added support for the F-15EX V3 mod (v3.0): F-15EX, F-15EX (CFTs) and F-15IA, with air-to-air loadouts, behind a New Game mods checkbox.
+* **[Development]** Run Python, Lua, React, and integration tests with one command on Windows and Linux.
+* **[Development]** The unified Lua stage runs every repository Lua unit test under Lua 5.1, and client type-only assertions stay in the TypeScript typecheck.
 * **[Missions]** Recon and KICAS flights now receive an Overlord check-in prompt when departing their JOIN point, a persistent F10 > Overlord Intel menu with a single shared check-in command per flight, and an acknowledgement to every occupied player. The shared Overlord frequency is assigned a radio preset channel ahead of nice-to-have presets (customized squadron presets and radios without preset support keep manual tuning), and generated metadata carries each reporting flight's JOIN position.
 * **[Missions]** Enemy sites that the campaign fog of war has not revealed no longer leak onto cockpit MFD threat displays (F/A-18 SA page, F-16 HSD, AH-64 TSD): their groups are generated hidden-on-MFD. Known sites keep their rings; live RWR warnings and F10 fog rules are unchanged.
 * **[Missions]** Recon and KICAS search routes now hold, join the package, enter the search box at the corner closest to the inbound route, fly the four corners clockwise with compass-labeled waypoints (Search Box NW/NE/SE/SW), and recover through the normal split, refuel and landing sequence. Escort, SEAD, SEAD Sweep and SEAD Escort flights can be added to KICAS packages (Escort and SEAD Sweep to Recon packages), and KICAS/Recon flights now default to the aircraft's Retribution CAS/SEAD payload when available.

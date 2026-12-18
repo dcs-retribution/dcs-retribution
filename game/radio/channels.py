@@ -86,9 +86,9 @@ class CommonRadioChannelAllocator(RadioChannelAllocator):
             flight.assign_channel(radio_id, next(channel_alloc), flight.arrival.atc)
 
         try:
-            # The shared Overlord (Recon/KICAS) frequency gets a preset channel
+            # The shared Warden (Recon/KICAS) frequency gets a preset channel
             # ahead of the nice-to-have assignments, but only after every
-            # required preset above, so a nearly-full radio loses Overlord (or
+            # required preset above, so a nearly-full radio loses Warden (or
             # the tankers below it) before it loses ATC, AWACS, or JTAC.
             # Aircraft with customized squadron presets or no preset support
             # never receive one; the frequency stays available for manual

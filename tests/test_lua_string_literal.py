@@ -1,6 +1,6 @@
 """Regression tests for lossless Lua string emission.
 
-The mission's Overlord reporting runtime looks up player aircraft by their
+The mission's Warden reporting runtime looks up player aircraft by their
 exact DCS unit names (tk dr-vcrn). A generated name can contain literal
 double quotes, e.g. the flight "Wild 3" whose slot is named
 "Search area 32°53'13\"N 36°36'46\"E Recon|...". The former escape helper
