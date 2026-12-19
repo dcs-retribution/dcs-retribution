@@ -1,62 +1,156 @@
 {
-    "skipUI": true,
-    "nameInUI": "",
-    "defaultValue": true,
-    "specificOptions": [],
-    "scriptsWorkOrders": [
-        {
-            "file": "mist_4_5_126.lua",
-            "mnemonic": "mist"
-        },
-        {
-            "file": "json.lua",
-            "mnemonic": "json"
-        },
-        {
-            "file": "dcs_retribution.lua",
-            "mnemonic": "retribution"
-        },
-        {
-            "file": "Moose.lua",
-            "mnemonic": "moose"
-        },
-        {
-            "file": "recon_kicas_audio.lua",
-            "mnemonic": "recon_kicas_audio"
-        },
-        {
-            "file": "recon_reporting.lua",
-            "mnemonic": "recon_reporting"
-        },
-        {
-            "file": "collateral.lua",
-            "mnemonic": "collateral"
-        },
-        {
-            "file": "kicas.lua",
-            "mnemonic": "kicas"
-        },
-        {
-            "file": "water_relocate.lua",
-            "mnemonic": "water_relocate"
-        },
-        {
-            "file": "land_relocate.lua",
-            "mnemonic": "land_relocate"
-        }
-    ],
-    "configurationWorkOrders": [],
-    "otherResourceFiles": [
-        "SoundFiles/dr_recon_kicas_report_acknowledged.ogg",
-        "SoundFiles/dr_recon_kicas_clearance_prompt.ogg",
-        "SoundFiles/dr_recon_kicas_clearance_safe.ogg",
-        "SoundFiles/dr_recon_kicas_clearance_unsafe.ogg",
-        "SoundFiles/dr_recon_kicas_reprimand.ogg",
-        "SoundFiles/dr_recon_kicas_attack_ordered.ogg",
-        "SoundFiles/dr_recon_kicas_recall.ogg",
-        "SoundFiles/dr_recon_kicas_attack_complete.ogg",
-        "SoundFiles/dr_recon_kicas_winchester.ogg",
-        "SoundFiles/dr_recon_kicas_rejoin.ogg",
-        "SoundFiles/dr_recon_kicas_wingmen_lost.ogg"
-    ]
+  "skipUI": true,
+  "nameInUI": "",
+  "defaultValue": true,
+  "specificOptions": [],
+  "scriptsWorkOrders": [
+    {
+      "file": "mist_4_5_126.lua",
+      "mnemonic": "mist"
+    },
+    {
+      "file": "json.lua",
+      "mnemonic": "json"
+    },
+    {
+      "file": "dcs_retribution.lua",
+      "mnemonic": "retribution"
+    },
+    {
+      "file": "Moose.lua",
+      "mnemonic": "moose"
+    },
+    {
+      "file": "recon_kicas_audio_durations.lua",
+      "mnemonic": "recon_kicas_audio_durations"
+    },
+    {
+      "file": "recon_kicas_audio.lua",
+      "mnemonic": "recon_kicas_audio"
+    },
+    {
+      "file": "recon_reporting.lua",
+      "mnemonic": "recon_reporting"
+    },
+    {
+      "file": "collateral.lua",
+      "mnemonic": "collateral"
+    },
+    {
+      "file": "kicas.lua",
+      "mnemonic": "kicas"
+    },
+    {
+      "file": "water_relocate.lua",
+      "mnemonic": "water_relocate"
+    },
+    {
+      "file": "land_relocate.lua",
+      "mnemonic": "land_relocate"
+    }
+  ],
+  "configurationWorkOrders": [],
+  "otherResourceFiles": [
+    "SoundFiles/dr_warden_aircraft_abort_collateral_damage_incurred.ogg",
+    "SoundFiles/dr_warden_aircraft_affirmative.ogg",
+    "SoundFiles/dr_warden_aircraft_alpha.ogg",
+    "SoundFiles/dr_warden_aircraft_at.ogg",
+    "SoundFiles/dr_warden_aircraft_bravo.ogg",
+    "SoundFiles/dr_warden_aircraft_charlie.ogg",
+    "SoundFiles/dr_warden_aircraft_checking_in_for_recon_mission.ogg",
+    "SoundFiles/dr_warden_aircraft_contact.ogg",
+    "SoundFiles/dr_warden_aircraft_copy_are_you_able_to_engage_the_target.ogg",
+    "SoundFiles/dr_warden_aircraft_dash.ogg",
+    "SoundFiles/dr_warden_aircraft_delta.ogg",
+    "SoundFiles/dr_warden_aircraft_echo.ogg",
+    "SoundFiles/dr_warden_aircraft_eight.ogg",
+    "SoundFiles/dr_warden_aircraft_five.ogg",
+    "SoundFiles/dr_warden_aircraft_four.ogg",
+    "SoundFiles/dr_warden_aircraft_foxtrot.ogg",
+    "SoundFiles/dr_warden_aircraft_golf.ogg",
+    "SoundFiles/dr_warden_aircraft_hotel.ogg",
+    "SoundFiles/dr_warden_aircraft_india.ogg",
+    "SoundFiles/dr_warden_aircraft_juliett.ogg",
+    "SoundFiles/dr_warden_aircraft_kilo.ogg",
+    "SoundFiles/dr_warden_aircraft_lima.ogg",
+    "SoundFiles/dr_warden_aircraft_mike.ogg",
+    "SoundFiles/dr_warden_aircraft_negative.ogg",
+    "SoundFiles/dr_warden_aircraft_nine.ogg",
+    "SoundFiles/dr_warden_aircraft_november.ogg",
+    "SoundFiles/dr_warden_aircraft_one.ogg",
+    "SoundFiles/dr_warden_aircraft_oscar.ogg",
+    "SoundFiles/dr_warden_aircraft_papa.ogg",
+    "SoundFiles/dr_warden_aircraft_quebec.ogg",
+    "SoundFiles/dr_warden_aircraft_report_received.ogg",
+    "SoundFiles/dr_warden_aircraft_romeo.ogg",
+    "SoundFiles/dr_warden_aircraft_separator.ogg",
+    "SoundFiles/dr_warden_aircraft_seven.ogg",
+    "SoundFiles/dr_warden_aircraft_sierra.ogg",
+    "SoundFiles/dr_warden_aircraft_six.ogg",
+    "SoundFiles/dr_warden_aircraft_tango.ogg",
+    "SoundFiles/dr_warden_aircraft_targets_destroyed_resuming_search.ogg",
+    "SoundFiles/dr_warden_aircraft_three.ogg",
+    "SoundFiles/dr_warden_aircraft_two.ogg",
+    "SoundFiles/dr_warden_aircraft_unidentified_unit.ogg",
+    "SoundFiles/dr_warden_aircraft_uniform.ogg",
+    "SoundFiles/dr_warden_aircraft_victor.ogg",
+    "SoundFiles/dr_warden_aircraft_warden.ogg",
+    "SoundFiles/dr_warden_aircraft_whiskey.ogg",
+    "SoundFiles/dr_warden_aircraft_xray.ogg",
+    "SoundFiles/dr_warden_aircraft_yankee.ogg",
+    "SoundFiles/dr_warden_aircraft_zero.ogg",
+    "SoundFiles/dr_warden_aircraft_zulu.ogg",
+    "SoundFiles/dr_warden_warden_affirmative.ogg",
+    "SoundFiles/dr_warden_warden_alpha.ogg",
+    "SoundFiles/dr_warden_warden_bravo.ogg",
+    "SoundFiles/dr_warden_warden_charlie.ogg",
+    "SoundFiles/dr_warden_warden_checking_in_for_recon_mission.ogg",
+    "SoundFiles/dr_warden_warden_cleared_to_engage_threats_at_your_discretion.ogg",
+    "SoundFiles/dr_warden_warden_cleared_to_proceed_with_mission_as_fragged_happy_hunting.ogg",
+    "SoundFiles/dr_warden_warden_aborting_targets.ogg",
+    "SoundFiles/dr_warden_warden_copy.ogg",
+    "SoundFiles/dr_warden_warden_copy_are_you_able_to_engage_the_target.ogg",
+    "SoundFiles/dr_warden_warden_copy_good_work.ogg",
+    "SoundFiles/dr_warden_warden_copy_that_we_will_follow_up_later.ogg",
+    "SoundFiles/dr_warden_warden_dash.ogg",
+    "SoundFiles/dr_warden_warden_delta.ogg",
+    "SoundFiles/dr_warden_warden_echo.ogg",
+    "SoundFiles/dr_warden_warden_eight.ogg",
+    "SoundFiles/dr_warden_warden_five.ogg",
+    "SoundFiles/dr_warden_warden_four.ogg",
+    "SoundFiles/dr_warden_warden_foxtrot.ogg",
+    "SoundFiles/dr_warden_warden_golf.ogg",
+    "SoundFiles/dr_warden_warden_hotel.ogg",
+    "SoundFiles/dr_warden_warden_india.ogg",
+    "SoundFiles/dr_warden_warden_juliett.ogg",
+    "SoundFiles/dr_warden_warden_kilo.ogg",
+    "SoundFiles/dr_warden_warden_lima.ogg",
+    "SoundFiles/dr_warden_warden_mike.ogg",
+    "SoundFiles/dr_warden_warden_negative.ogg",
+    "SoundFiles/dr_warden_warden_nine.ogg",
+    "SoundFiles/dr_warden_warden_november.ogg",
+    "SoundFiles/dr_warden_warden_one.ogg",
+    "SoundFiles/dr_warden_warden_oscar.ogg",
+    "SoundFiles/dr_warden_warden_papa.ogg",
+    "SoundFiles/dr_warden_warden_quebec.ogg",
+    "SoundFiles/dr_warden_warden_report_received.ogg",
+    "SoundFiles/dr_warden_warden_romeo.ogg",
+    "SoundFiles/dr_warden_warden_separator.ogg",
+    "SoundFiles/dr_warden_warden_seven.ogg",
+    "SoundFiles/dr_warden_warden_sierra.ogg",
+    "SoundFiles/dr_warden_warden_six.ogg",
+    "SoundFiles/dr_warden_warden_tango.ogg",
+    "SoundFiles/dr_warden_warden_three.ogg",
+    "SoundFiles/dr_warden_warden_two.ogg",
+    "SoundFiles/dr_warden_warden_unidentified_unit.ogg",
+    "SoundFiles/dr_warden_warden_uniform.ogg",
+    "SoundFiles/dr_warden_warden_victor.ogg",
+    "SoundFiles/dr_warden_warden_warden.ogg",
+    "SoundFiles/dr_warden_warden_whiskey.ogg",
+    "SoundFiles/dr_warden_warden_xray.ogg",
+    "SoundFiles/dr_warden_warden_yankee.ogg",
+    "SoundFiles/dr_warden_warden_zero.ogg",
+    "SoundFiles/dr_warden_warden_zulu.ogg",
+    "recon_kicas_audio_durations.json"
+  ]
 }

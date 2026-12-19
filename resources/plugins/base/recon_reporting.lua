@@ -14,15 +14,13 @@
 --                           type = "<dcs type id>", sam = true|false } } }, ... }
 --   Flights = { { groupId = <dcs group id>, name = "<callsign>",
 --                 target = "<site uuid>"|nil,           -- package target if a site TGO
---                 joinX = <num>|nil, joinZ = <num>|nil, -- JOIN waypoint position
+--                 waypoint2X = <num>|nil, waypoint2Z = <num>|nil,
+--                                                     -- cockpit waypoint 2
 --                 units = { { name = "<dcs unit name>", client = true|false } } } }
 --
--- Once the flight's occupied players are airborne and depart the JOIN point
--- (per unit: closest approach within 5 NM, followed by growth past 1 NM), the
--- flight is prompted once to check in; the F10 menu then carries a single
--- "Check in with Overlord" command whose acknowledgement is idempotent and
--- shared by the whole flight. Flights without a JOIN position are never
--- prompted, nor are flights that checked in already.
+-- The first occupied player aircraft within 3 NM horizontally of cockpit
+-- waypoint 2 prompts the flight once to check in. The F10 command stays
+-- available until acknowledged, and is shared by the whole flight.
 --
 -- Menus are rebuilt only when their entry set or labels change (signature
 -- compare, same pattern as kicas.lua); polls that observe nothing new never
@@ -99,14 +97,7 @@ end
 
 RECON_POLL_IN_SECONDS = 10
 RECON_VISUAL_RANGE_IN_METERS = 10 * 1852 -- 10 NM
--- A flight has departed the JOIN point once an airborne, occupied unit's
--- distance to it has grown this far past the closest approach seen so far.
-RECON_JOIN_DEPARTURE_RADIUS_IN_METERS = 1852 -- 1 NM
--- Growth only counts as departure for a unit whose own closest approach to
--- JOIN came within this distance. A flight that takes off far from JOIN and
--- turns away never arms, so it is never prompted for leaving a JOIN it never
--- flew.
-RECON_JOIN_ARM_DISTANCE_IN_METERS = 5 * 1852 -- 5 NM
+RECON_WAYPOINT2_PROMPT_RADIUS_IN_METERS = 3 * 1852 -- 3 NM
 
 recon_reporting = {
     _flights = {},        -- group id -> reporting flight state
@@ -133,14 +124,14 @@ local unpack_args = table.unpack or unpack
 -- LuaData-injected values are Lua strings; numeric fields are converted
 -- explicitly (same convention as the escort leash's tonumber conversions).
 
+local warden_radio_available = false
 if recon_kicas_audio and type(recon_kicas_audio.configure) == "function" then
     local metadata = dcsRetribution.ReconReporting
     local frequency = tonumber(metadata.audioFrequency)
-    local x = tonumber(metadata.audioOriginX)
-    local y = tonumber(metadata.audioOriginY)
-    local z = tonumber(metadata.audioOriginZ)
-    if frequency and x and y and z then
-        pcall(recon_kicas_audio.configure, frequency, { x = x, y = y, z = z })
+    local sender = metadata.audioUnitName
+    if frequency and type(sender) == "string" then
+        local ok, configured = pcall(recon_kicas_audio.configure, frequency, sender)
+        warden_radio_available = ok and configured == true
     end
 end
 
@@ -213,7 +204,7 @@ end
 -- aircraft still exists.
 local function occupied_units(flight)
     local occupied = {}
-    for _, member in pairs(flight.units) do
+    for _, member in ipairs(flight.units) do
         if member.client then
             local unit = unit_by_name(member.name)
             if unit then
@@ -394,6 +385,7 @@ end
 
 local menu_roots = {} -- group id -> root menu path token
 local menu_commands = {} -- group id -> array of command path tokens under the root
+local occupied_aircraft_callsign
 
 local function remove_flight_commands(group_id)
     for _, token in ipairs(menu_commands[group_id] or {}) do
@@ -447,9 +439,9 @@ local function contact_label(site_uuid, flight)
     return "Report contact: " .. table.concat(parts, ", ")
 end
 
--- Menu entry set for a flight: the one-time Overlord check-in command once the
--- flight has been prompted after departing JOIN (or already sees contacts),
--- and one report command per observed, unreported site.
+-- Menu entry set for a flight: the one-time Warden check-in command once the
+-- flight has been prompted at waypoint 2 (or already sees contacts), and one
+-- report command per observed, unreported site.
 local function menu_entries(flight)
     local entries = {}
     local unreported = false
@@ -464,10 +456,10 @@ local function menu_entries(flight)
             }
         end
     end
-    if not flight.checked_in and (flight.prompted or unreported) then
+    if warden_radio_available and not flight.checked_in and (flight.prompted or unreported) then
         table.insert(entries, 1, {
             key = "checkin",
-            label = "Check in with Overlord",
+            label = "Check in with Warden",
             handler = recon_reporting.check_in,
             args = { flight.group_id },
         })
@@ -506,7 +498,7 @@ local function rebuild_flight_menu(flight)
     end
     remove_flight_menu(flight.group_id)
     local ok_root, root = pcall(missionCommands.addSubMenuForGroup,
-        flight.group_id, "Overlord Intel")
+        flight.group_id, "Warden Intel")
     if not ok_root or root == nil then
         -- Keep the stale signature unset so the next poll retries the build.
         flight.menu_signature = nil
@@ -532,38 +524,43 @@ end
 -- clicks, multiplayer races) never duplicate anything.
 function recon_reporting.check_in(group_id)
     local flight = state._flights[group_id]
-    if not flight or flight.checked_in then
+    if not flight or flight.checked_in or not warden_radio_available then
         return
     end
+
+    if recon_kicas_audio and type(recon_kicas_audio.exchange) == "function" then
+        local sector = flight.target or ""
+        if flight.search_center_x and flight.search_center_z and COORDINATE
+            and type(COORDINATE.NewFromVec2) == "function" then
+            local ok, coordinate = pcall(COORDINATE.NewFromVec2, COORDINATE,
+                { x = flight.search_center_x, y = flight.search_center_z })
+            if ok and coordinate and type(coordinate.ToStringMGRS) == "function" then
+                local ok_mgrs, text = pcall(coordinate.ToStringMGRS, coordinate, { MGRS_Accuracy = 5 })
+                if ok_mgrs and type(text) == "string" then
+                    local _, square = string.match(text, "MGRS%s+(%S+)%s+(%S+)")
+                    sector = square or sector
+                end
+            end
+        end
+        local first, second = recon_kicas_audio.checkin_lines(
+            occupied_aircraft_callsign(flight), flight.name, sector)
+        local ok, accepted = pcall(recon_kicas_audio.exchange, first, second)
+        if not ok or accepted ~= true then
+            return
+        end
+    else
+        return
+    end
+
     flight.checked_in = true
     rebuild_flight_menu(flight)
-
-    if recon_kicas_audio and type(recon_kicas_audio.play) == "function" then
-        pcall(recon_kicas_audio.play, "report_acknowledged")
-    end
-    local player_units = {}
-    for _, member in pairs(flight.units) do
-        if member.client then
-            player_units[#player_units + 1] = member.name
-        end
-    end
-    if #player_units > 0 and mist and mist.message and mist.message.add then
-        pcall(mist.message.add, {
-            text = "Overlord copies, " .. flight.name .. " checked in.",
-            displayTime = 10,
-            msgFor = { units = player_units },
-        })
-    end
 end
 
--- One-time check-in prompt at departure from the flight's JOIN point. Fires
--- once per flight (shared across all of its players), and only once an
--- occupied unit is airborne and has moved away from the closest approach to
--- JOIN seen so far, so a flight that has not flown the departure yet is never
--- prompted early. Flights without a JOIN position in the metadata are never
--- prompted.
+-- First presence within 3 NM of cockpit waypoint 2 prompts once per flight.
+-- Presence is based on horizontal position and does not require the aircraft to
+-- be airborne. The assigned radio frequency is included in the approved prompt.
 local function prompt_check_in(flight)
-    if flight.prompted or flight.checked_in then
+    if not warden_radio_available or flight.prompted or flight.checked_in then
         return
     end
     flight.prompted = true
@@ -575,62 +572,43 @@ local function prompt_check_in(flight)
     end
     if #player_units > 0 and mist and mist.message and mist.message.add then
         pcall(mist.message.add, {
-            text = "Overlord: " .. flight.name
-                .. ", check in via F10 > Overlord Intel > Check in with Overlord.",
+            text = "Tune your radio to Warden on " .. flight.frequency
+                .. " MHz AM. To check in, select F10 → Warden Intel → Check in with Warden.",
             displayTime = 20,
             msgFor = { units = player_units },
         })
     end
 end
 
--- Departure from the flight's JOIN point is tracked per unit: each occupied,
--- airborne unit records its own closest approach to JOIN, and only growth past
--- that unit's own minimum (from within the arm distance) counts as departure.
--- Sampling is restricted to player-occupied airborne units, not merely present
--- ones: in multiplayer an unoccupied client slot keeps existing as an
--- AI-flown aircraft whose movement must never spend the flight's one prompt.
--- A unit that loses its player or lands loses its sample, so a reoccupied slot
--- or relanded aircraft starts fresh. The prompt itself is still once per
--- flight, shared by all of its players.
-local function update_join_departure(flight)
-    if flight.join_x == nil or flight.join_z == nil or flight.prompted
-        or flight.checked_in then
+local function update_waypoint2_presence(flight)
+    if flight.waypoint2_x == nil or flight.waypoint2_z == nil
+        or flight.prompted or flight.checked_in then
         return
     end
-    local occupied_air = {}
     for _, unit in pairs(occupied_units(flight)) do
-        local ok_air, in_air = pcall(function() return unit:inAir() end)
-        if ok_air and in_air == true then
-            occupied_air[unit:getName()] = true
-        end
-    end
-    for _, member in pairs(flight.units) do
-        if member.client then
-            local unit = unit_by_name(member.name)
-            local point
-            if unit and occupied_air[member.name] then
-                point = unit_point(unit)
-            end
-            if point == nil then
-                flight.join_min_distances[member.name] = nil
-            else
-                local distance = distance_in_meters(point,
-                    { x = flight.join_x, z = flight.join_z })
-                local min_distance = flight.join_min_distances[member.name]
-                if min_distance == nil or distance < min_distance then
-                    flight.join_min_distances[member.name] = distance
-                elseif distance > min_distance
-                    + RECON_JOIN_DEPARTURE_RADIUS_IN_METERS
-                    and min_distance <= RECON_JOIN_ARM_DISTANCE_IN_METERS then
-                    prompt_check_in(flight)
-                    return
-                end
-            end
+        local point = unit_point(unit)
+        if point and distance_in_meters(point,
+            { x = flight.waypoint2_x, z = flight.waypoint2_z })
+            <= RECON_WAYPOINT2_PROMPT_RADIUS_IN_METERS then
+            prompt_check_in(flight)
+            return
         end
     end
 end
 
 -- Reporting --------------------------------------------------------------------
+
+occupied_aircraft_callsign = function(flight)
+    for _, member in ipairs(flight.units) do
+        if member.client then
+            local unit = unit_by_name(member.name)
+            if unit and player_name_of(unit) ~= nil then
+                return member.callsign or flight.aircraft_callsign
+            end
+        end
+    end
+    return flight.aircraft_callsign
+end
 
 local function site_position(site_uuid, fallback)
     local site = state._site_index[site_uuid]
@@ -638,6 +616,56 @@ local function site_position(site_uuid, fallback)
         return site.x, site.z
     end
     return fallback.x, fallback.z
+end
+
+local function mgrs_fields(point)
+    if not point or not COORDINATE or type(COORDINATE.NewFromVec2) ~= "function" then
+        return nil
+    end
+    local ok, coordinate = pcall(COORDINATE.NewFromVec2, COORDINATE,
+        { x = point.x, y = point.z })
+    if not ok or not coordinate or type(coordinate.ToStringMGRS) ~= "function" then
+        return nil
+    end
+    local ok_mgrs, text = pcall(coordinate.ToStringMGRS, coordinate, { MGRS_Accuracy = 5 })
+    if not ok_mgrs or type(text) ~= "string" then
+        return nil
+    end
+    local zone, square, easting = string.match(text, "MGRS%s+(%S+)%s+(%S+)%s+(%d+)")
+    if not square or not easting then
+        return nil
+    end
+    return square, string.sub(easting .. "00", 1, 2), zone
+end
+
+local function observed_report_text(flight, site_uuid, observed, identified)
+    local site = state._site_index[site_uuid]
+    local report_unit
+    for _, unit in ipairs(site and site.units or {}) do
+        if observed[unit.name] and identified[unit.name] then
+            report_unit = unit
+            break
+        end
+    end
+    if not report_unit then
+        for _, unit in ipairs(site and site.units or {}) do
+            if observed[unit.name] then
+                report_unit = unit
+                break
+            end
+        end
+    end
+    local observed_name = report_unit and report_unit.name or "unidentified unit"
+    local sector_x, sector_z = site_position(site_uuid,
+        flight.last_position or { x = 0, z = 0 })
+    local sector = mgrs_fields({ x = sector_x, z = sector_z })
+    local sector_square = sector or ""
+    local observed_position = report_unit and flight.contact_positions[site_uuid]
+        and flight.contact_positions[site_uuid][report_unit.name]
+    local location_square, easting = mgrs_fields(observed_position)
+    local location = location_square and (location_square .. easting) or ""
+    return "Warden – " .. flight.aircraft_callsign .. " – Contact " .. observed_name .. " at " .. location .. ".",
+        sector_square, observed_name, location
 end
 
 -- Snapshot every assigned unit of the site: alive from live sampling or death
@@ -734,32 +762,38 @@ function recon_reporting.submit_report(group_id, site_uuid)
     end
     report.units = snapshot_site_units(site_uuid, report.identified, report.observed)
 
-    -- Acknowledge to this flight's units only, so multiplayer flights do not
-    -- see each other's acknowledgments.
-    if recon_kicas_audio and type(recon_kicas_audio.play) == "function" then
-        pcall(recon_kicas_audio.play, "report_acknowledged")
-    end
-    if mist and mist.message and mist.message.add then
-        local player_units = {}
-        for _, member in pairs(flight.units) do
-            if member.client then
-                player_units[#player_units + 1] = member.name
-            end
-        end
-        if #player_units > 0 then
-            pcall(mist.message.add, {
-                text = "Overlord copies, report received.",
-                displayTime = 10,
-                msgFor = { units = player_units },
-            })
+    local eligible_threats = false
+    if state._callbacks.on_report_submitted then
+        local ok, decision = pcall(state._callbacks.on_report_submitted,
+            group_id, flight.name, site_uuid, observed, identified)
+        if ok then
+            eligible_threats = decision == true
         end
     end
 
-    dirty_state = true
-    if state._callbacks.on_report_submitted then
-        pcall(state._callbacks.on_report_submitted, group_id, flight.name, site_uuid,
-            observed, identified)
+    -- The Warden report response stays limited to this flight's occupied units.
+    local report_aircraft_callsign = occupied_aircraft_callsign(flight)
+    local warden_line, sector, observed_name, location = observed_report_text(
+        flight, site_uuid, observed, identified)
+    warden_line = "Warden – " .. report_aircraft_callsign .. " – Contact "
+        .. observed_name .. " at " .. location .. "."
+    local reply
+    if eligible_threats then
+        reply = report_aircraft_callsign .. " – Warden – Copy. Are you able to engage the target?"
+    else
+        reply = report_aircraft_callsign .. " – Warden – Report received."
     end
+    if state._callbacks.on_report_response then
+        pcall(state._callbacks.on_report_response, group_id, site_uuid,
+            sector, warden_line, reply)
+    end
+    if recon_kicas_audio and type(recon_kicas_audio.exchange) == "function"
+        and type(recon_kicas_audio.report_lines) == "function" then
+        local first, second = recon_kicas_audio.report_lines(
+            report_aircraft_callsign, flight.name, observed_name, location, eligible_threats)
+        pcall(recon_kicas_audio.exchange, first, second)
+    end
+    dirty_state = true
 end
 
 -- Occupancy and the periodic poll ------------------------------------------------
@@ -833,22 +867,28 @@ function recon_reporting.poll()
             flight.last_position = unit_point(player_unit) or flight.last_position
             for site_uuid, observed_units in pairs(detect_contacts(flight)) do
                 flight.contacts[site_uuid] = flight.contacts[site_uuid] or {}
+                flight.contact_positions[site_uuid] = flight.contact_positions[site_uuid] or {}
                 for unit_name in pairs(observed_units) do
                     flight.contacts[site_uuid][unit_name] = true
+                    if not flight.contact_positions[site_uuid][unit_name]
+                        or flight.identified[unit_name] then
+                        local observed_unit = unit_by_name(unit_name)
+                        local point = observed_unit and unit_point(observed_unit)
+                        if point then
+                            flight.contact_positions[site_uuid][unit_name] = { x = point.x, z = point.z }
+                        end
+                    end
                 end
             end
             -- Prompt before rebuilding so a departure this tick shows the
             -- check-in command immediately. Unchanged polls leave the menu
             -- untouched (signature-gated rebuild).
-            update_join_departure(flight)
+            update_waypoint2_presence(flight)
             rebuild_flight_menu(flight)
         elseif flight.active then
             flight.active = false
             remove_flight_menu(flight.group_id)
             flight.menu_signature = nil
-            -- All players gone: closest-approach minima must not survive into
-            -- a later reoccupation; rejoining samples fresh.
-            flight.join_min_distances = {}
             if state._callbacks.on_flight_abandoned then
                 pcall(state._callbacks.on_flight_abandoned,
                     flight.group_id, flight.name)
@@ -974,9 +1014,9 @@ function recon_reporting.register_callbacks(callbacks)
     if type(callbacks) ~= "table" then
         return
     end
-    for _, key in ipairs({ "on_report_submitted", "on_flight_abandoned",
+    for _, key in ipairs({ "on_report_submitted", "on_report_response", "on_flight_abandoned",
         "on_flight_resumed", "on_tick", "should_skip_ai_detection",
-        "on_poll" }) do
+        "on_poll", "on_collateral" }) do
         if type(callbacks[key]) == "function" then
             local previous = state._callbacks[key]
             local added = callbacks[key]
@@ -1054,7 +1094,7 @@ for _, flight_meta in pairs(dcsRetribution.ReconReporting.Flights or {}) do
         local has_client = false
         for _, unit in pairs(flight_meta.units or {}) do
             if type(unit) == "table" and type(unit.name) == "string" then
-                members[#members + 1] = { name = unit.name, client = unit.client == "true" }
+                members[#members + 1] = { name = unit.name, client = unit.client == "true", callsign = unit.callsign }
                 if unit.client == "true" then
                     has_client = true
                 end
@@ -1066,12 +1106,17 @@ for _, flight_meta in pairs(dcsRetribution.ReconReporting.Flights or {}) do
             local flight = {
                 group_id = group_id,
                 name = flight_meta.name or tostring(group_id),
+                aircraft_callsign = flight_meta.aircraftCallsign or flight_meta.name or tostring(group_id),
                 target = type(flight_meta.target) == "string" and flight_meta.target or nil,
-                join_x = tonumber(flight_meta.joinX),
-                join_z = tonumber(flight_meta.joinZ),
+                waypoint2_x = tonumber(flight_meta.waypoint2X),
+                waypoint2_z = tonumber(flight_meta.waypoint2Z),
+                search_center_x = tonumber(flight_meta.searchCenterX),
+                search_center_z = tonumber(flight_meta.searchCenterZ),
+                frequency = tonumber(dcsRetribution.ReconReporting.audioFrequency),
                 units = members,
                 identified = {},
                 contacts = {},
+                contact_positions = {},
                 submitted = {},
                 active = false,
                 occupied_seen = false,
@@ -1081,7 +1126,6 @@ for _, flight_meta in pairs(dcsRetribution.ReconReporting.Flights or {}) do
                 prompted = false,
                 checked_in = false,
                 menu_signature = nil,
-                join_min_distances = {},
             }
             state._flights[group_id] = flight
             state._flights_by_name[flight.name] = flight
@@ -1102,7 +1146,7 @@ for _, flight_meta in pairs(dcsRetribution.ReconReporting.TargetedFlights or {})
             local members = {}
             for _, unit in pairs(flight_meta.units or {}) do
                 if type(unit) == "table" and type(unit.name) == "string" then
-                    members[#members + 1] = { name = unit.name, client = unit.client == "true" }
+                    members[#members + 1] = { name = unit.name, client = unit.client == "true", callsign = unit.callsign }
                 end
             end
             state._target_flights[group_id] = {

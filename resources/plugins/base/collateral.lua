@@ -261,6 +261,9 @@ if type(recon_reporting) == "table"
     recon_reporting.register_callbacks({
         on_poll = function()
             collateral.poll(function(group_id)
+                if kicas and type(kicas.on_collateral) == "function" then
+                    kicas.on_collateral(group_id)
+                end
                 if kicas and type(kicas.reprimand) == "function" then
                     kicas.reprimand(tonumber(group_id))
                 end
