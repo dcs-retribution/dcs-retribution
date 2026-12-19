@@ -72,6 +72,9 @@ class FlightData:
 
     custom_name: Optional[str]
 
+    #: Position of cockpit waypoint 2 in the generated DCS route, if present.
+    cockpit_waypoint2: tuple[float, float] | None = None
+
     callsign: str = field(init=False)
 
     #: Map of radio frequencies to their assigned radio and channel, if any.

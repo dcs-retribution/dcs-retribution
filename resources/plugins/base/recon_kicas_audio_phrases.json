@@ -1,13 +1,22 @@
 {
-  "report_acknowledged": "Warden: report received.",
-  "clearance_prompt": "Warden: is the reported area safe to attack? Respond SAFE or UNSAFE.",
-  "clearance_safe": "Warden: copy SAFE. Attack commands are available for the reported threats.",
-  "clearance_unsafe": "Warden: copy UNSAFE. Wingmen will hold fire.",
-  "reprimand": "Warden: civilian property struck. All friendly income for this turn is forfeited.",
-  "attack_ordered": "Wingmen: engaging the designated threat only.",
-  "recall": "Wingmen: breaking off and rejoining formation. Weapons already released cannot be recalled.",
-  "attack_complete": "Wingmen: target destroyed. Rejoining formation.",
-  "winchester": "Wingmen: Winchester on relevant ground-attack stores. Rejoining formation.",
-  "rejoin": "Wingmen: rejoined formation.",
-  "wingmen_lost": "Warden: attack wingmen are no longer available. Attack ended."
+  "aircraft": {
+    "checking_in_for_recon_mission": "Checking in for recon mission",
+    "warden": "Warden", "dash": "dash", "contact": "Contact", "at": "at",
+    "report_received": "Report received.",
+    "copy_are_you_able_to_engage_the_target": "Copy. Are you able to engage the target?",
+    "targets_destroyed_resuming_search": "Targets destroyed, resuming search",
+    "abort_collateral_damage_incurred": "Abort! Abort! Collateral damage incurred."
+  },
+  "warden": {
+    "warden": "Warden", "dash": "dash", "checking_in_for_recon_mission": "Checking in for recon mission",
+    "cleared_to_proceed_with_mission_as_fragged_happy_hunting": "Cleared to proceed with mission as fragged. Happy hunting.",
+    "report_received": "Report received.", "copy_are_you_able_to_engage_the_target": "Copy. Are you able to engage the target?",
+    "cleared_to_engage_threats_at_your_discretion": "Cleared to engage threats at your discretion.",
+    "copy_that_we_will_follow_up_later": "Copy that, we will follow up later.", "copy_good_work": "Copy, good work.", "copy": "Copy", "aborting_targets": "aborting targets."
+  },
+  "common": {
+    "affirmative": "Affirmative, Warden.", "negative": "Negative, Warden.", "unidentified_unit": "unidentified unit", "separator": "separator",
+    "alpha": "Alpha", "bravo": "Bravo", "charlie": "Charlie", "delta": "Delta", "echo": "Echo", "foxtrot": "Foxtrot", "golf": "Golf", "hotel": "Hotel", "india": "India", "juliett": "Juliett", "kilo": "Kilo", "lima": "Lima", "mike": "Mike", "november": "November", "oscar": "Oscar", "papa": "Papa", "quebec": "Quebec", "romeo": "Romeo", "sierra": "Sierra", "tango": "Tango", "uniform": "Uniform", "victor": "Victor", "whiskey": "Whiskey", "xray": "X-ray", "yankee": "Yankee", "zulu": "Zulu",
+    "zero": "zero", "one": "one", "two": "two", "three": "three", "four": "four", "five": "five", "six": "six", "seven": "seven", "eight": "eight", "nine": "nine"
+  }
 }

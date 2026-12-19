@@ -94,7 +94,6 @@ KICAS_AUDIO_PHRASES = {
     attack_complete = true,
     winchester = true,
     wingmen_lost = true,
-    no_eligible_threats = true,
 }
 
 kicas = {
@@ -145,16 +144,20 @@ for _, site in pairs(dcsRetribution.ReconReporting.Sites or {}) do
     end
 end
 
-for _, flight_meta in pairs(dcsRetribution.ReconReporting.Flights or {}) do
+for _, flight_meta in ipairs(dcsRetribution.ReconReporting.Flights or {}) do
     if type(flight_meta) == "table"
         and type(flight_meta.groupId) == "string" and tonumber(flight_meta.groupId)
         and flight_meta.role == "KICAS" then
         local group_id = tonumber(flight_meta.groupId)
         local members = {}
         local has_client = false
-        for _, unit in pairs(flight_meta.units or {}) do
+        for _, unit in ipairs(flight_meta.units or {}) do
             if type(unit) == "table" and type(unit.name) == "string" then
-                members[#members + 1] = { name = unit.name, client = unit.client == "true" }
+                members[#members + 1] = {
+                    name = unit.name,
+                    client = unit.client == "true",
+                    callsign = unit.callsign,
+                }
                 if unit.client == "true" then
                     has_client = true
                 end
@@ -166,6 +169,7 @@ for _, flight_meta in pairs(dcsRetribution.ReconReporting.Flights or {}) do
             state._flights[group_id] = {
                 group_id = group_id,
                 name = flight_meta.name or tostring(group_id),
+                aircraft_callsign = flight_meta.aircraftCallsign or flight_meta.name or tostring(group_id),
                 units = members,
                 clearances = {}, -- site uuid -> "unanswered" | "safe" | "unsafe"
                 reported_units = {}, -- site uuid -> observed unit names
@@ -296,12 +300,18 @@ local function flight_player_units(flight)
     return names
 end
 
--- Audio placeholder: the audio owner wires the real mechanism later via
--- kicas.register_audio. Text is required and always sent regardless.
-local function play_audio(phrase)
-    if type(state._audio) == "function" then
-        pcall(state._audio, phrase)
+-- Audio is supplied by structured exchange data; text is still sent independently.
+local function play_audio(first, second)
+    if type(state._audio) == "function" and first and second then
+        pcall(state._audio, first, second)
     end
+end
+
+local function audio_lines(builder, ...)
+    if type(recon_kicas_audio) ~= "table" or type(recon_kicas_audio[builder]) ~= "function" then
+        return nil, nil
+    end
+    return recon_kicas_audio[builder](...)
 end
 
 function kicas.register_audio(fn)
@@ -315,7 +325,14 @@ local notify
 function kicas.reprimand(group_id)
     local flight = state._flights[group_id]
     if flight then
-        notify(flight, "Warden: collateral damage confirmed. Cease fire.", "reprimand")
+        local player_units = flight_player_units(flight)
+        if #player_units > 0 and mist and mist.message and mist.message.add then
+            pcall(mist.message.add, {
+                text = "Your coalition forfeits all income for this turn.",
+                displayTime = 10,
+                msgFor = { units = player_units },
+            })
+        end
     end
 end
 
@@ -472,7 +489,7 @@ local function rebuild_flight_menu(flight)
         return
     end
     local ok_root, root = pcall(missionCommands.addSubMenuForGroup,
-        flight.group_id, "Warden Strike")
+        flight.group_id, "Overlord Strike")
     if not ok_root or root == nil then
         return
     end
@@ -544,6 +561,18 @@ local function push_attack_task(unit, target_unit, target_name, group_id)
     return flag, target_id
 end
 
+local function occupied_aircraft_callsign(flight)
+    for _, member in ipairs(flight.units) do
+        if member.client then
+            local unit = unit_by_name(member.name)
+            if unit and player_name_of(unit) ~= nil then
+                return member.callsign or flight.aircraft_callsign
+            end
+        end
+    end
+    return flight.aircraft_callsign
+end
+
 -- Attack order for one exact threat unit of a SAFE-cleared site. Handlers read
 -- current state at invocation time: a stale menu click after recall/rejoin is
 -- a validated no-op, never a replay.
@@ -570,6 +599,7 @@ function kicas.on_engage_pressed(group_id, site_uuid, target_name)
         flags = {},      -- stopCondition flags of pushed attack tasks
         pushed = {},     -- AI unit name -> true
         unit_flags = {}, -- AI unit name -> its own stopCondition flag
+        aircraft_callsign = occupied_aircraft_callsign(flight),
     }
     local pushed_any = false
     for _, member in pairs(flight.units) do
@@ -589,16 +619,11 @@ function kicas.on_engage_pressed(group_id, site_uuid, target_name)
     if not pushed_any then
         -- Nothing was tasked (no AI wingmen available); do not enter the
         -- attack state or arm an unused stop flag.
-        notify(flight, "Warden: no AI wingmen available for that attack.",
-            "no_eligible_threats")
         return
     end
 
     flight.attack = attack
     local threat_class = state._unit_threat[target_name] or "threat"
-    notify(flight, "Wingmen: engaging " .. threat_class
-        .. ", that target only. Rejoining formation when it falls.",
-        "attack_ordered")
     rebuild_flight_menu(flight)
 end
 
@@ -607,26 +632,36 @@ end
 function kicas.on_safe_pressed(group_id, site_uuid)
     local flight = state._flights[group_id]
     if not flight or flight.clearances[site_uuid] == nil
+        or flight.clearances[site_uuid] == "safe"
         or not flight.reported_units[site_uuid] or flight.attack ~= nil then
         return
     end
     flight.clearances[site_uuid] = "safe"
+    local first, second = audio_lines("clearance_lines", occupied_aircraft_callsign(flight), true)
+    play_audio(first, second)
     -- SAFE is a player judgment recorded here; it must not touch any player's
     -- weapons or ROE, and it does not itself order an attack.
-    notify(flight, "Warden: copy SAFE. Attack commands available for the reported threats.",
-        "clearance_safe")
+    local player_units = flight_player_units(flight)
+    if #player_units > 0 and mist and mist.message and mist.message.add then
+        pcall(mist.message.add, {
+            text = "Attack commands are now available for this contact.",
+            displayTime = 10,
+            msgFor = { units = player_units },
+        })
+    end
     rebuild_flight_menu(flight)
 end
 
 function kicas.on_unsafe_pressed(group_id, site_uuid)
     local flight = state._flights[group_id]
     if not flight or flight.clearances[site_uuid] == nil
+        or flight.clearances[site_uuid] == "unsafe"
         or not flight.reported_units[site_uuid] or flight.attack ~= nil then
         return
     end
     flight.clearances[site_uuid] = "unsafe"
-    notify(flight, "Warden: holding. Wingmen withheld for that contact.",
-        "clearance_unsafe")
+    local first, second = audio_lines("clearance_lines", occupied_aircraft_callsign(flight), false)
+    play_audio(first, second)
     rebuild_flight_menu(flight)
 end
 
@@ -645,23 +680,33 @@ function kicas.on_recall_pressed(group_id)
     end
     flight.clearances[flight.attack.site] = "unanswered"
     flight.attack = nil
-    notify(flight,
-        "Wingmen: breaking off, rejoining formation. Weapons already released cannot be recalled.",
-        "recall")
     rebuild_flight_menu(flight)
 end
 
 -- Reporting callbacks ----------------------------------------------------------------
 
 local function end_attack(flight, reason_text, phrase)
-    for _, flag in ipairs(flight.attack.flags) do
+    local attack = flight.attack
+    for _, flag in ipairs(attack.flags) do
         pcall(trigger.action.setUserFlag, flag, true)
     end
     flight.attack = nil
-    notify(flight, reason_text, phrase)
+    if phrase == "attack_complete" then
+        local first, second = audio_lines("destruction_lines",
+            attack.aircraft_callsign, flight.name)
+        play_audio(first, second)
+    end
 end
 
-local function on_report_submitted(group_id, _flight_name, site_uuid,
+function kicas.on_collateral(group_id)
+    local flight = state._flights[tonumber(group_id)]
+    if not flight or flight.collateral_reported then return end
+    flight.collateral_reported = true
+    local first, second = audio_lines("collateral_lines", flight.name, occupied_aircraft_callsign(flight))
+    play_audio(first, second)
+end
+
+local function on_report_submitted(group_id, flight_name, site_uuid,
         observed_units, identified_units)
     local flight = state._flights[group_id]
     if not flight or flight.clearances[site_uuid] ~= nil then
@@ -676,16 +721,11 @@ local function on_report_submitted(group_id, _flight_name, site_uuid,
     end
     flight.reported_units[site_uuid] = reported
     flight.clearances[site_uuid] = "unanswered"
-    if #surviving_reported_threats(flight, site_uuid) > 0 then
-        notify(flight,
-            "Warden: report received. Is the area safe to attack? Answer SAFE or UNSAFE.",
-            "clearance_prompt")
-    else
-        notify(flight,
-            "Warden: report received. No strike-eligible threats remain at that contact.",
-            "no_eligible_threats")
-    end
+    local threats = surviving_reported_threats(flight, site_uuid)
+    -- ID04 report audio is emitted by recon_reporting.submit_report, which owns
+    -- the actual radio history. Do not duplicate it from this combat callback.
     rebuild_flight_menu(flight)
+    return #threats > 0
 end
 
 -- Occupancy loss: cancel this flight's script-owned combat only (own flag),
@@ -778,11 +818,11 @@ function kicas.tick()
             if target_is_dead(attack.target_name) then
                 end_attack(flight,
                     "Wingmen: target destroyed, rejoining formation.",
-                    "rejoin")
+                    "attack_complete")
                 rebuild_flight_menu(flight)
             elseif not attack_wingmen_alive(flight) then
                 end_attack(flight,
-                    "Warden: attack wingmen are gone. Attack ended.",
+                    "Overlord: attack wingmen are gone. Attack ended.",
                     "wingmen_lost")
                 rebuild_flight_menu(flight)
             elseif attack_is_winchester(flight) then
@@ -826,11 +866,12 @@ if type(recon_reporting) == "table" then
             on_flight_resumed = on_flight_resumed,
             on_tick = kicas.tick,
             should_skip_ai_detection = should_skip_ai_detection,
+            on_collateral = kicas.on_collateral,
         })
     end
 end
 
 if type(recon_kicas_audio) == "table"
-    and type(recon_kicas_audio.play) == "function" then
-    kicas.register_audio(recon_kicas_audio.play)
+    and type(recon_kicas_audio.exchange) == "function" then
+    kicas.register_audio(recon_kicas_audio.exchange)
 end

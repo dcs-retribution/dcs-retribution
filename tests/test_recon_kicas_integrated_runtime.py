@@ -96,6 +96,10 @@ def generated_metadata_lua() -> str:
             package=SimpleNamespace(target=None),
             waypoints=[
                 SimpleNamespace(
+                    waypoint_type=FlightWaypointType.TAKEOFF,
+                    position=SimpleNamespace(x=1000, y=1000),
+                ),
+                SimpleNamespace(
                     waypoint_type=FlightWaypointType.JOIN,
                     position=SimpleNamespace(x=4200, y=7300),
                 ),
@@ -115,12 +119,11 @@ def test_generated_metadata_flows_through_reporting_and_kicas(tmp_path: Path) ->
         pytest.skip("no Lua interpreter available for the integrated stub harness")
     metadata_path = tmp_path / "generated_metadata.lua"
     metadata_path.write_text(generated_metadata_lua(), encoding="utf-8")
-    # The production path must emit the flight's JOIN position so the runtime
-    # can prompt the check-in at departure; a flight without one (the runtime
-    # harness covers that case) omits both keys entirely.
+    # The production path emits cockpit waypoint 2 coordinates for the runtime
+    # proximity prompt; flights with fewer than two waypoints omit these keys.
     metadata_text = metadata_path.read_text(encoding="utf-8")
-    assert 'joinX = "4200"' in metadata_text
-    assert 'joinZ = "7300"' in metadata_text
+    assert 'waypoint2X = "4200"' in metadata_text
+    assert 'waypoint2Z = "7300"' in metadata_text
     result = subprocess.run(
         [lua, str(HARNESS), str(metadata_path), str(REPORTING), str(KICAS)],
         capture_output=True,

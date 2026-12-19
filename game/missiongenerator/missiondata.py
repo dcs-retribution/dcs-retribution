@@ -123,6 +123,7 @@ class MissionData:
     logistics: list[LogisticsInfo] = field(default_factory=list)
     escorts: list[EscortInfo] = field(default_factory=list)
     recon_kicas_frequency: Optional[RadioFrequency] = None
+    warden_relay_unit_name: Optional[str] = None
     cp_stack: dict[UUID, Distance] = field(default_factory=dict)
     player_frontline_groups: list[FrontlineUnitGroupsInfo] = field(default_factory=list)
     enemy_frontline_groups: list[FrontlineUnitGroupsInfo] = field(default_factory=list)

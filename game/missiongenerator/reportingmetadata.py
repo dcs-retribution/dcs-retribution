@@ -39,7 +39,6 @@ from uuid import UUID
 from typing import TYPE_CHECKING, Final
 
 from game.ato import FlightType
-from game.ato.flightwaypointtype import FlightWaypointType
 from game.data.units import UnitClass
 from game.theater import TheaterGroundObject
 from game.theater.player import Player
@@ -73,17 +72,21 @@ class SiteMetadata:
 class FlightUnitMetadata:
     dcs_name: str
     client: bool
+    callsign: str
 
 
 @dataclass
 class FlightMetadata:
     group_id: int
     callsign: str
+    aircraft_callsign: str
     target_site_id: UUID | None
     role: str
     units: list[FlightUnitMetadata] = field(default_factory=list)
-    join_x: float | None = None
-    join_z: float | None = None
+    waypoint2_x: float | None = None
+    waypoint2_z: float | None = None
+    search_center_x: float | None = None
+    search_center_z: float | None = None
 
 
 # Coarse per-unit threat categories for later KICAS combat tasking. The exact
@@ -174,25 +177,11 @@ class ReportingMetadataGenerator:
         for flight_data in self.mission_data.flights:
             self._collect_flight(flight_data)
 
-    def _join_point(self, flight_data: FlightData) -> tuple[float | None, float | None]:
-        """Map position of the flight's JOIN waypoint, if one exists.
-
-        The runtime uses it to prompt the flight's Warden check-in once,
-        when the occupied players depart the JOIN point. Flights without a
-        JOIN waypoint (e.g. airstarts near the patrol area) get no prompt
-        position and the runtime never prompts.
-        """
-        join_waypoint = next(
-            (
-                waypoint
-                for waypoint in getattr(flight_data, "waypoints", None) or ()
-                if waypoint.waypoint_type is FlightWaypointType.JOIN
-            ),
-            None,
-        )
-        if join_waypoint is None:
+    def _waypoint2(self, flight_data: FlightData) -> tuple[float | None, float | None]:
+        waypoint2 = getattr(flight_data, "cockpit_waypoint2", None)
+        if waypoint2 is None:
             return None, None
-        return join_waypoint.position.x, join_waypoint.position.y
+        return waypoint2
 
     def _collect_flight(self, flight_data: FlightData) -> None:
         if not flight_data.friendly.is_blue:
@@ -210,30 +199,53 @@ class ReportingMetadataGenerator:
             return
 
         target_site_id: UUID | None = None
+        search_center_x: float | None = None
+        search_center_z: float | None = None
         target = flight_data.package.target
         if isinstance(target, TheaterGroundObject):
             target_site_id = target.id
+            search_center_x = target.position.x
+            search_center_z = target.position.y
+        elif hasattr(target, "position"):
+            search_center_x = target.position.x
+            search_center_z = target.position.y
+
+        def aircraft_callsign(unit: object) -> str:
+            callsign = getattr(unit, "callsign_as_str", None)
+            if callable(callsign):
+                return str(callsign())
+            return str(getattr(unit, "name", "Unknown"))
 
         units = [
-            FlightUnitMetadata(dcs_name=str(unit.name), client=unit.is_human())
+            FlightUnitMetadata(
+                dcs_name=str(unit.name),
+                client=unit.is_human(),
+                callsign=aircraft_callsign(unit),
+            )
             for unit in flight_data.units
         ]
+        # Runtime selects the first occupied client in this serialized order;
+        # this value is only a fallback for metadata consumers without units.
+        speaking_aircraft_callsign = aircraft_callsign(flight_data.units[0])
 
         # Reporting eligibility: Recon/KICAS flights with at least one client
         # slot (a flight without one can never be occupied, so it can never
         # spot or submit reports; planning already rejects such flights).
         if flight_data.flight_type in (FlightType.RECON, FlightType.KICAS):
             if flight_data.client_units:
-                join_x, join_z = self._join_point(flight_data)
+                waypoint2_x, waypoint2_z = self._waypoint2(flight_data)
                 self.flights.append(
                     FlightMetadata(
                         group_id=first.flight.group_id,
                         callsign=flight_data.callsign,
+                        aircraft_callsign=speaking_aircraft_callsign,
                         target_site_id=target_site_id,
                         role=flight_data.flight_type.value,
                         units=units,
-                        join_x=join_x,
-                        join_z=join_z,
+                        waypoint2_x=waypoint2_x,
+                        waypoint2_z=waypoint2_z,
+                        search_center_x=search_center_x,
+                        search_center_z=search_center_z,
                     )
                 )
             else:
@@ -251,6 +263,7 @@ class ReportingMetadataGenerator:
                 FlightMetadata(
                     group_id=first.flight.group_id,
                     callsign=flight_data.callsign,
+                    aircraft_callsign=speaking_aircraft_callsign,
                     target_site_id=target_site_id,
                     role=flight_data.flight_type.value,
                     units=units,
@@ -262,24 +275,8 @@ class ReportingMetadataGenerator:
         root = lua_data.add_item("ReconReporting")
         if self.frequency is not None:
             root.add_key_value("audioFrequency", str(self.frequency.mhz))
-            origin_flight = next(
-                (
-                    flight
-                    for flight in self.mission_data.flights
-                    if flight.friendly.is_blue
-                    and flight.client_units
-                    and flight.flight_type in (FlightType.RECON, FlightType.KICAS)
-                ),
-                None,
-            )
-            if origin_flight is not None:
-                # DCS world coordinates: X/Z are the map position, Y is
-                # altitude. pydcs FlyingUnit carries the assigned altitude.
-                aircraft = origin_flight.units[0]
-                position = aircraft.position
-                root.add_key_value("audioOriginX", str(position.x))
-                root.add_key_value("audioOriginY", str(aircraft.alt))
-                root.add_key_value("audioOriginZ", str(position.y))
+            if self.mission_data.warden_relay_unit_name:
+                root.add_key_value("audioUnitName", self.mission_data.warden_relay_unit_name)
 
         sites = root.add_item("Sites")
         for site in self.sites.values():
@@ -303,12 +300,16 @@ class ReportingMetadataGenerator:
             flight_item = flights.add_item()
             flight_item.add_key_value("groupId", str(flight.group_id))
             flight_item.add_key_value("name", flight.callsign)
+            flight_item.add_key_value("aircraftCallsign", flight.aircraft_callsign)
             flight_item.add_key_value("role", flight.role)
             if flight.target_site_id is not None:
                 flight_item.add_key_value("target", str(flight.target_site_id))
-            if flight.join_x is not None and flight.join_z is not None:
-                flight_item.add_key_value("joinX", str(flight.join_x))
-                flight_item.add_key_value("joinZ", str(flight.join_z))
+            if flight.waypoint2_x is not None and flight.waypoint2_z is not None:
+                flight_item.add_key_value("waypoint2X", str(flight.waypoint2_x))
+                flight_item.add_key_value("waypoint2Z", str(flight.waypoint2_z))
+            if flight.search_center_x is not None and flight.search_center_z is not None:
+                flight_item.add_key_value("searchCenterX", str(flight.search_center_x))
+                flight_item.add_key_value("searchCenterZ", str(flight.search_center_z))
             units_item = flight_item.add_item("units")
             for flight_unit in flight.units:
                 unit_item = units_item.add_item()
@@ -316,12 +317,14 @@ class ReportingMetadataGenerator:
                 unit_item.add_key_value(
                     "client", "true" if flight_unit.client else "false"
                 )
+                unit_item.add_key_value("callsign", flight_unit.callsign)
 
         targeted_flights = root.add_item("TargetedFlights")
         for flight in self.targeted_flights:
             flight_item = targeted_flights.add_item()
             flight_item.add_key_value("groupId", str(flight.group_id))
             flight_item.add_key_value("name", flight.callsign)
+            flight_item.add_key_value("aircraftCallsign", flight.aircraft_callsign)
             flight_item.add_key_value("role", flight.role)
             flight_item.add_key_value("target", str(flight.target_site_id))
             units_item = flight_item.add_item("units")
@@ -331,3 +334,4 @@ class ReportingMetadataGenerator:
                 unit_item.add_key_value(
                     "client", "true" if flight_unit.client else "false"
                 )
+                unit_item.add_key_value("callsign", flight_unit.callsign)

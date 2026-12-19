@@ -18,37 +18,18 @@
 --   0. Occupied on the ramp (grounded), no contacts. Expect: no prompt, no
 --      menu, no churn.
 --   1. Takeoff near JOIN, site A visible. Expect: contacts alone surface the
---      shared check-in command plus report offers (site A, and site B since
---      the stub LOS flag is global); submit A; A never re-offered; still near
---      JOIN so no departure prompt yet.
---   2. Far from JOIN, radar B tracks, AI sees C (type=false). Expect: the
---      departure prompt fires exactly once (an identical poll adds nothing),
---      sites B and C offered; submit C. Site B stays offered.
---   3. Player leaves. Expect: menu removed, on_flight_abandoned fired, no
---      prompt from an abandoned flight.
+--      shared check-in command plus report offers (site A and site B); submit A;
+--      A is never re-offered.
+--   2. Far from waypoint 2, radar B tracks, AI sees C (type=false). Expect:
+--      no waypoint-2 prompt and no menu churn; sites B and C are offered.
+--   3. Player leaves. Expect: menu removed, on_flight_abandoned fired.
 --   4. Both client slots occupied (multiplayer). Expect: one shared check-in
---      command for the whole flight, no repeated prompt; invoking it
---      acknowledges both players exactly once; duplicate invocation is a
---      no-op; afterwards only the site B report remains, and unchanged polls
---      never remove or rebuild the menu.
---   4b. Two occupied clients 5 km and 14 km from JOIN (Recon 2), stationary:
---      per-unit closest-approach samples never prompt even with the nearer
---      unit armed; a landed unit's sample clears so a relanded aircraft never
---      inherits an armed minimum.
---   4c. Approaching JOIN within the 5 NM arm distance then departing (Recon 3)
---      prompts exactly once; a flight that takes off 50 km from JOIN and flies
---      away (Recon 4) never arms and is never prompted.
---   4d. Checking in on early contact then departing JOIN (Recon 5) never
---      prompts, and submitting the flight's last report keeps the persistent
---      root in place while the flight stays occupied.
---   4e. Check-in with zero reports (Recon 6) empties the menu but keeps the
---      persistent root without churn.
---   4f. A player leaves while the aircraft stays airborne (Recon 2): the
---      AI-flown vacated slot loses its sample and never prompts, however far
---      it flies from JOIN, while the still-occupied flight stays sampled.
---   4g. Every slot vacated for one poll (Recon 2) abandons the flight and
---      resets the JOIN minima; reoccupying the slot samples fresh (no stale
---      prompt), and a genuine armed departure afterwards prompts exactly once.
+--      command for the whole flight; invoking it acknowledges both players
+--      exactly once; duplicate invocation is a no-op; afterwards only the site
+--      B report remains, and unchanged polls never rebuild the menu.
+--   4d. Checking in on early contact (Recon 5) removes the check-in command,
+--      while submitting the flight's last report keeps the persistent root in
+--      place while the flight stays occupied.
 --   5. Launcher of site A dies (dead_events), mission_ended, final poll.
 --      Expect: finalize snapshot marks launcher dead, reports persist for
 --      submitted sites only (A and C; B and the targeted flights have none),
@@ -58,8 +39,10 @@
 --      path: the registered task carries a repeat interval and fires once per
 --      interval (three intervals -> three polls) while rescheduling itself.
 
-local script_path = arg[1] or error("usage: harness.lua <recon_reporting.lua> <json.lua>")
-local json_path = arg[2] or error("usage: harness.lua <recon_reporting.lua> <json.lua>")
+local script_path = arg[1] or error("usage: harness.lua <recon_reporting.lua> <json.lua> [audio_durations.lua] [audio.lua]")
+local json_path = arg[2] or error("usage: harness.lua <recon_reporting.lua> <json.lua> [audio_durations.lua] [audio.lua]")
+local audio_durations_path = arg[3]
+local audio_path = arg[4]
 
 -- Bundled JSON library, loaded the same way the mission environment provides it.
 dofile(json_path)
@@ -87,6 +70,7 @@ local SITE_C = "33333333-3333-3333-3333-333333333333"
 local SITE_D = "44444444-4444-4444-4444-444444444444"
 local SITE_E = "55555555-5555-5555-5555-555555555555"
 local SITE_F = "66666666-6666-6666-6666-666666666666"
+local SITE_G = "77777777-7777-7777-7777-777777777777"
 
 -- Stub DCS world ------------------------------------------------------------
 
@@ -160,7 +144,11 @@ local site_c_unit = make_unit("AAA C", {
 })
 local site_c_sibling = make_unit("AAA C unseen sibling", {
     life = 80,
-    point = { x = 51000, y = 100, z = 60000 }
+    point = { x = 80000, y = 100, z = 90000 }
+})
+local site_g_unit = make_unit("AAA G", {
+    life = 90,
+    point = { x = 70000, y = 100, z = 80000 }
 })
 local parked_ai = make_unit("Target AI parked")
 local occupied_parked = make_unit("Target human parked")
@@ -199,6 +187,7 @@ local stub_units = {
     ["SAM launcher A"] = launcher_unit,
     ["AAA C"] = site_c_unit,
     ["AAA C unseen sibling"] = site_c_sibling,
+    ["AAA G"] = site_g_unit,
     ["Target AI parked"] = parked_ai,
     ["Target human parked"] = occupied_parked,
     ["Target AI lost"] = ground_lost_ai,
@@ -240,6 +229,24 @@ timer = {
     end,
 }
 
+-- Deterministic MGRS values make report-response location selection observable:
+-- the first contact position maps to AB04, while the later identified position
+-- maps to CZ43. Other positions still produce a stable fallback square.
+COORDINATE = {
+    NewFromVec2 = function(_, point)
+        return {
+            ToStringMGRS = function()
+                if point.x == 70000 and point.y == 80000 then
+                    return "MGRS 38T AB 04000 00000"
+                elseif point.x == 52000 and point.y == 62000 then
+                    return "MGRS 38T CZ 43000 00000"
+                end
+                return "MGRS 38T ZZ 99000 00000"
+            end,
+        }
+    end,
+}
+
 -- Menu and mist captures ------------------------------------------------------
 
 -- Command tokens are unique per registration so duplicate registrations of the
@@ -273,6 +280,21 @@ missionCommands = {
 
 local scheduled = {}
 local messages = {}
+local audio_transmissions = {}
+RADIOQUEUE = {
+    New = function()
+        local queue = {}
+        function queue:SetSenderUnitName() end
+        function queue:Start() end
+        function queue:NewTransmission(file, duration, path, _, _, subtitle, subduration)
+            audio_transmissions[#audio_transmissions + 1] = {
+                file = file, duration = duration, subtitle = subtitle, subduration = subduration,
+            }
+        end
+        return queue
+    end,
+}
+radio = { modulation = { AM = "AM" } }
 mist = {
     Logger = {
         new = function()
@@ -294,6 +316,8 @@ mist = {
 -- assign one unit to two sites.
 dcsRetribution = {
     ReconReporting = {
+        audioFrequency = "251",
+        audioUnitName = "Warden Relay",
         Sites = {
             {
                 uuid = SITE_A,
@@ -321,14 +345,23 @@ dcsRetribution = {
                     { name = "AAA C unseen sibling", id = "105", type = "ZSU-23-4", sam = "false" },
                 },
             },
+            {
+                uuid = SITE_G,
+                x = "70000",
+                z = "80000",
+                units = {
+                    { name = "AAA G", id = "106", type = "ZSU-23-4", sam = "true" },
+                },
+            },
         },
         Flights = {
             {
                 groupId = "42",
                 name = "Recon 1",
                 target = SITE_A,
-                joinX = "1000",
-                joinZ = "2000",
+                waypoint2X = "1000000",
+                waypoint2Z = "1000000",
+                frequency = "251",
                 units = {
                     { name = "Recon 1-1", client = "true" },
                     { name = "Recon 1-2", client = "true" },
@@ -369,8 +402,9 @@ dcsRetribution = {
             {
                 groupId = "64",
                 name = "Recon 6",
-                joinX = "250000",
-                joinZ = "0",
+                waypoint2X = "250000",
+                waypoint2Z = "0",
+                frequency = "251",
                 units = { { name = "Recon 6-1", client = "true" } },
             },
         },
@@ -407,6 +441,12 @@ recon_reporting_register = {
             observed = observed, identified = identified,
         }
     end,
+    on_report_response = function(group_id, site_uuid, sector, line, reply)
+        callbacks[#callbacks + 1] = {
+            event = "response", group = group_id, site = site_uuid,
+            sector = sector, line = line, reply = reply,
+        }
+    end,
     on_flight_abandoned = function(group_id, _flight_name)
         callbacks[#callbacks + 1] = { event = "abandoned", group = group_id }
     end,
@@ -415,8 +455,13 @@ recon_reporting_register = {
     end,
 }
 
--- Load the runtime script ------------------------------------------------------
+-- Load the runtime scripts -----------------------------------------------------
 
+if audio_durations_path and audio_path then
+    dofile(audio_durations_path)
+    dofile(audio_path)
+    assert(recon_kicas_audio.configure(251, "Warden Relay"))
+end
 dofile(script_path)
 
 if type(recon_reporting) ~= "table" then
@@ -622,7 +667,7 @@ launcher_unit._exists = true
 assert(report_callback.identified["SAM radar A"] == true)
 assert(report_callback.identified["SAM launcher A"] == true)
 assert(report_callback.observed["SAM radar B"] == nil, "unseen sibling/site leaked to report")
-assert(#messages == 1, "expected one acknowledgment message")
+assert(#messages == 0, "report submission must not add a duplicate HUD dialogue")
 assert(dirty_state == true, "submission must dirty the state")
 phase1.export = recon_reporting.export()
 local submitted_units = phase1.export.reports[1].units
@@ -659,7 +704,7 @@ player_unit._point = { x = 110000, y = 100, z = 210000 }
 STUB_RADAR_TRACKS = true
 STUB_AI_TARGETS = {
     {
-        object = site_c_unit,
+        object = site_g_unit,
         visible = true,
         type = false,
         distance = 5000,
@@ -670,12 +715,7 @@ recon_reporting.poll()
 
 local phase2 = { labels = command_labels() }
 phase2.checkin_commands = #command_tokens_for(42, "Check in with Warden")
-assert(#messages == 2, "departure from JOIN must prompt exactly once so far, got: "
-    .. tostring(#messages))
-assert(string.find(messages[2].text, "Check in with Warden", 1, true) ~= nil,
-    "prompt should point at the check-in command, got: " .. tostring(messages[2].text))
-assert(messages[2].msgFor.units[1] == "Recon 1-1",
-    "prompt must target the flight's occupied player units")
+assert(#messages == 0, "distant waypoint 2 must not add a check-in prompt")
 
 -- An identical poll must not prompt again and must not churn the menu.
 phase2.removals_after_prompt = #menus.removals
@@ -683,16 +723,16 @@ recon_reporting.poll()
 phase2.labels_after_repoll = command_labels()
 phase2.messages_after_repoll = #messages
 phase2.removals_after_repoll = #menus.removals
-assert(phase2.messages_after_repoll == 2, "departure prompt must fire once per flight")
+assert(phase2.messages_after_repoll == 0, "distant waypoint 2 must remain unprompted")
 assert(table.concat(phase2.labels_after_repoll, "|") == table.concat(phase2.labels, "|"),
     "unchanged poll must keep the same menu entries")
 assert(phase2.removals_after_repoll == phase2.removals_after_prompt,
     "unchanged poll must not rebuild the flight menu")
 
-assert(#phase2.labels == 3, "expected check-in, radar (site B) and AI (site C) contacts, got: "
+assert(#phase2.labels == 3, "expected check-in, radar, and unidentified-only contacts, got: "
     .. table.concat(phase2.labels, " | "))
 assert(#command_tokens_for(42, "Check in with Warden") == 1,
-    "prompt must not duplicate the shared check-in command")
+    "contacts must keep one shared check-in command")
 
 -- Site B by radar remains unsubmitted for the rejoin check; rule 2 identifies it.
 -- Site C by AI with type flag false: label must say unknown.
@@ -704,12 +744,51 @@ for _, label in ipairs(phase2.labels) do
 end
 assert(site_c_label ~= nil, "AI-detected site should carry an unknown-count label; got: "
     .. table.concat(phase2.labels, " | "))
-phase2.submitted_c = submit("unknown")
-local site_c_callback = callbacks[#callbacks]
+phase2.submitted_g = submit("1 unknown")
+assert(phase2.submitted_g == "Report contact: 1 unknown",
+    "unidentified-only site must submit its exact generated command label")
+local g_response
+for index = #callbacks, 1, -1 do
+    if callbacks[index].event == "response" and callbacks[index].site == SITE_G then
+        g_response = callbacks[index]
+        break
+    end
+end
+assert(g_response ~= nil and string.find(g_response.line, "AAA G at AB04.", 1, true) ~= nil,
+    "unidentified-only response must use its first observed AB04 position")
+
+STUB_VISIBLE = false
+STUB_AI_TARGETS = {
+    {
+        object = site_c_unit,
+        visible = true,
+        type = false,
+        distance = 5000,
+    },
+}
+recon_reporting.poll()
+site_c_unit._point = { x = 52000, y = 100, z = 62000 }
+player_unit._point = { x = 52000, y = 100, z = 62000 }
+STUB_VISIBLE = true
+STUB_AI_TARGETS = {}
+recon_reporting.poll()
+phase2.submitted_c = submit("ZSU-23-4")
+assert(phase2.submitted_c ~= nil, "mixed-cell site submit failed")
+local site_c_callback = callbacks[#callbacks - 1]
+assert(site_c_callback.event == "report")
 assert(site_c_callback.observed["AAA C"] == true)
-assert(site_c_callback.identified["AAA C"] == false)
+assert(site_c_callback.identified["AAA C"] == true)
 assert(site_c_callback.observed["AAA C unseen sibling"] == nil,
     "unseen site sibling leaked through report callback")
+local c_response
+for index = #callbacks, 1, -1 do
+    if callbacks[index].event == "response" and callbacks[index].site == SITE_C then
+        c_response = callbacks[index]
+        break
+    end
+end
+assert(c_response ~= nil and string.find(c_response.line, "AAA C at CZ43.", 1, true) ~= nil,
+    "identified response must use the identified unit's CZ43 position")
 phase2.export = recon_reporting.export()
 
 -- Phase 3: player leaves ---------------------------------------------------------
@@ -765,25 +844,26 @@ for _, cmd in pairs(menus.commands) do
     end
 end
 assert(checkin_handler ~= nil, "check-in command missing at rejoin")
+local audio_before_checkin = #audio_transmissions
 checkin_handler()
-phase4.ack_text = messages[#messages] and messages[#messages].text or nil
+local audio_after_checkin = #audio_transmissions
+local audio_subtitles = 0
+for index = audio_before_checkin + 1, audio_after_checkin do
+    if audio_transmissions[index].subtitle ~= nil then
+        audio_subtitles = audio_subtitles + 1
+    end
+end
+assert(audio_subtitles == 2, "check-in must queue exactly two logical audio lines")
+assert(audio_after_checkin > audio_before_checkin, "check-in must queue one audio exchange")
+phase4.ack_text = nil
 phase4.messages_after_checkin = #messages
-assert(phase4.messages_after_checkin == phase4.messages_before_checkin + 1,
-    "check-in must acknowledge exactly once, got: "
+assert(phase4.messages_after_checkin == phase4.messages_before_checkin,
+    "check-in must not add a duplicate HUD dialogue, got: "
     .. tostring(phase4.messages_after_checkin))
-assert(string.find(phase4.ack_text, "checked in", 1, true) ~= nil,
-    "check-in ack text, got: " .. tostring(phase4.ack_text))
-local ack_units = {}
-for _, unit_name in pairs(messages[#messages].msgFor.units) do
-    ack_units[unit_name] = true
-end
-phase4.ack_units = { "Recon 1-1", "Recon 1-2" }
-for _, unit_name in ipairs({ "Recon 1-1", "Recon 1-2" }) do
-    assert(ack_units[unit_name], "check-in ack must reach occupied player " .. unit_name)
-end
 
 -- Duplicate invocation (stale menu entry, double click) must be a no-op.
 checkin_handler()
+assert(#audio_transmissions == audio_after_checkin, "duplicate check-in must queue no audio")
 phase4.messages_after_duplicate = #messages
 assert(phase4.messages_after_duplicate == phase4.messages_after_checkin,
     "duplicate check-in must not re-acknowledge")
@@ -825,96 +905,7 @@ end
 assert(periodic_radar.health == 0.25,
     "periodic poll must refresh health for an already reported unit")
 
--- Phase 4b: per-unit JOIN departure samples (Recon 2) -----------------------------
---
--- Two occupied clients hold 5 km and 14 km from JOIN, so the nearer client
--- sits inside the arm distance. Each unit records its own closest approach, so
--- the farther client can never exceed the nearer client's minimum plus the
--- departure radius and stationary flights never prompt. Landing clears a
--- unit's sample: a relanded aircraft starts fresh instead of inheriting an
--- armed minimum.
-
-local messages_before_4b = #messages
-recon2_unit_1._player = "Lead Two"
-recon2_unit_2._player = "Two Two"
-recon2_unit_1._point = { x = 191000, y = 100, z = 200000 } -- 5 km: inside the arm distance
-recon2_unit_1._in_air = true
-recon2_unit_2._in_air = true
-recon_reporting.poll() -- first airborne poll records each unit's own minimum
-recon_reporting.poll()
-recon_reporting.poll()
-
-local phase4b = {
-    stationary_messages = #messages - messages_before_4b,
-    root_present = root_present(60),
-    labels = command_labels_for(60),
-}
-assert(phase4b.stationary_messages == 0,
-    "stationary occupied clients at different JOIN distances must never prompt, got: "
-        .. tostring(phase4b.stationary_messages))
-assert(#phase4b.labels == 0, "a flight without contacts or prompt has no menu")
-assert(not phase4b.root_present, "no menu exists before contacts or the prompt")
-
-recon2_unit_1._point = { x = 191000, y = 100, z = 200000 } -- 5 km: armed
-recon_reporting.poll()
-recon2_unit_1._in_air = false
-recon_reporting.poll() -- landed: the sample clears
-recon2_unit_1._point = { x = 198000, y = 100, z = 200000 } -- 12 km, in air again
-recon2_unit_1._in_air = true
-recon_reporting.poll() -- fresh minimum: 12 km, outside the arm distance
-recon2_unit_1._point = { x = 201000, y = 100, z = 200000 } -- 15 km: past 1 NM growth
-recon_reporting.poll()
-
-phase4b.reland_messages = #messages - messages_before_4b
-assert(phase4b.reland_messages == 0,
-    "a relanded unit must start fresh, not inherit an armed minimum, got: "
-        .. tostring(phase4b.reland_messages))
-
--- Phase 4c: arming (Recon 3) and distant-JOIN non-arming (Recon 4) ------------------
---
--- Recon 3 approaches to 8 km (inside the 5 NM arm distance) and then departs to
--- 12 km: growth from an armed minimum prompts exactly once. Recon 4 takes off
--- 50 km from JOIN and flies away: growth without arming never prompts.
-
-local messages_before_4c = #messages
-local prompts_before_4c = prompt_message_count()
-recon3_unit._player = "Recon Three"
-recon3_unit._in_air = true
-recon_reporting.poll() -- armed at 8 km, no growth yet
-assert(#messages == messages_before_4c, "approach without growth must not prompt")
-
-recon3_unit._point = { x = 174000, y = 100, z = 200000 } -- 12 km from JOIN
-recon_reporting.poll()
-
-local phase4c = {
-    armed_prompts = prompt_message_count() - prompts_before_4c,
-    armed_messages = #messages - messages_before_4c,
-}
-assert(phase4c.armed_prompts == 1,
-    "armed approach then departure must prompt exactly once, got: "
-        .. tostring(phase4c.armed_prompts))
-
-recon_reporting.poll() -- identical poll: the prompt must not repeat
-assert(prompt_message_count() - prompts_before_4c == 1,
-    "the departure prompt fires once per flight")
-
-local messages_before_recon4 = #messages
-recon4_unit._player = "Recon Four"
-recon4_unit._in_air = true
-recon_reporting.poll() -- 50 km minimum, outside the arm distance
-recon4_unit._point = { x = 202000, y = 100, z = 0 } -- 52 km
-recon_reporting.poll()
-recon4_unit._point = { x = 204000, y = 100, z = 0 } -- 54 km
-recon_reporting.poll()
-
-phase4c.distant_messages = #messages - messages_before_recon4
-phase4c.distant_root_present = root_present(62)
-assert(phase4c.distant_messages == 0,
-    "growth past a distant, never-armed JOIN must not prompt, got: "
-        .. tostring(phase4c.distant_messages))
-assert(not phase4c.distant_root_present, "a never-prompted flight has no menu")
-
--- Phase 4d: check-in suppresses departure prompting (Recon 5) ----------------------
+-- Phase 4d: occupied-menu retention and report removal (Recon 5) ------------------
 --
 -- Recon 5 sees contacts while still near its JOIN point and checks in through
 -- the F10 command. Departing afterwards must not prompt (the check-in command
@@ -931,7 +922,7 @@ local phase4d = {
     root_after_contacts = root_present(63),
     labels = command_labels_for(63),
 }
-assert(phase4d.root_after_contacts, "contacts must build the Warden root")
+assert(phase4d.root_after_contacts, "contacts must build the Overlord root")
 assert(#phase4d.labels == 2, "contacts offer check-in plus the site report, got: "
     .. table.concat(phase4d.labels, " | "))
 
@@ -968,112 +959,39 @@ assert(phase4d.removals_after_repoll == phase4d.removals_after_submit,
     "an occupied flight with no offers must keep its root without churn")
 assert(phase4d.root_after_repoll, "root persists across unchanged polls")
 
--- Phase 4e: check-in with zero reports keeps the persistent root (Recon 6) --------
---
--- Recon 6 has no contacts. Its departure prompt offers only the check-in
--- command; after acknowledgement the menu is empty while the flight stays
--- occupied, and the root must stay in place without churn.
-
-local messages_before_4e = #messages
+local messages_before_waypoint2 = #messages
 recon6_unit._player = "Recon Six"
-recon6_unit._in_air = true
-recon_reporting.poll() -- armed at 8 km, no growth, no contacts, no menu
-
-local phase4e = {
-    root_before_prompt = root_present(64),
-    approach_messages = #messages - messages_before_4e,
+recon6_unit._in_air = false
+recon6_unit._point = { x = 255557, y = 10000, z = 0 }
+recon_reporting.poll()
+local outside_messages = #messages - messages_before_waypoint2
+recon6_unit._point = { x = 255556, y = 10000, z = 0 }
+recon_reporting.poll()
+local boundary_text = messages[#messages].text
+local boundary_labels = command_labels_for(64)
+-- Stay inside, leave, re-enter, then use the invitation outside the radius.
+for _, x in ipairs({255555, 255557, 255555, 255557}) do
+    recon6_unit._point = { x = x, y = 10000, z = 0 }
+    recon_reporting.poll()
+end
+local repeated_messages = #messages - messages_before_waypoint2
+assert(invoke_checkin(64), "waypoint-2 prompt must offer check-in in F10")
+local checked_in_labels = command_labels_for(64)
+local waypoint2 = {
+    outside_messages = outside_messages,
+    boundary_messages = #messages - messages_before_waypoint2 - 1,
+    boundary_text = boundary_text,
+    boundary_labels = boundary_labels,
+    repeated_messages = repeated_messages,
+    checked_in_labels = checked_in_labels,
 }
-assert(phase4e.approach_messages == 0, "approach without growth must not prompt")
-assert(not phase4e.root_before_prompt, "no menu exists before the departure prompt")
-
-recon6_unit._point = { x = 262000, y = 100, z = 0 } -- 12 km from JOIN
-recon_reporting.poll()
-phase4e.root_after_prompt = root_present(64)
-assert(phase4e.root_after_prompt, "the departure prompt must build the root")
-assert(#command_labels_for(64) == 1, "only the check-in command is offered, got: "
-    .. table.concat(command_labels_for(64), " | "))
-
-assert(invoke_checkin(64), "check-in command missing for Recon 6")
-phase4e.labels_after_checkin = command_labels_for(64)
-phase4e.root_after_checkin = root_present(64)
-phase4e.removals_after_checkin = #menus.removals
-assert(#phase4e.labels_after_checkin == 0,
-    "check-in with zero reports empties the menu, got: "
-        .. table.concat(phase4e.labels_after_checkin, " | "))
-assert(phase4e.root_after_checkin, "occupied flight keeps its root with no offers")
-
-recon_reporting.poll()
-phase4e.removals_after_repoll = #menus.removals
-phase4e.root_after_repoll = root_present(64)
-assert(phase4e.removals_after_repoll == phase4e.removals_after_checkin,
-    "an occupied flight with no offers must keep its root without churn")
-assert(phase4e.root_after_repoll, "root persists after check-in with zero reports")
-
--- Phase 4f: a vacated slot flown by AI never spends the prompt (Recon 2) -----------
---
--- The nearer client re-arms inside the arm distance, then its player leaves
--- while the aircraft stays airborne: the slot is now AI-flown, so the sampler
--- drops its sample and never prompts, no matter how far the AI flies, while
--- the other occupied client keeps its own sample.
-
-local messages_before_4f = #messages
-recon2_unit_1._point = { x = 191000, y = 100, z = 200000 } -- 5 km: armed while occupied
-recon_reporting.poll()
-recon2_unit_1._player = nil -- the player leaves; the vacated slot reverts to AI
-recon2_unit_1._point = { x = 219000, y = 100, z = 200000 } -- 33 km, AI-flown, airborne
-recon_reporting.poll()
-recon2_unit_1._point = { x = 240000, y = 100, z = 200000 } -- 54 km
-recon_reporting.poll()
-
-local phase4f = { vacated_messages = #messages - messages_before_4f }
-assert(phase4f.vacated_messages == 0,
-    "an AI-flown vacated slot departing JOIN must not prompt, got: "
-        .. tostring(phase4f.vacated_messages))
-
--- Phase 4g: abandonment clears JOIN minima; reoccupation starts fresh -------------
---
--- With the nearer client armed again (5 km), all players leave for one poll:
--- the abandonment branch fires and resets the per-unit minima. Reoccupying the
--- slot at 12 km must not prompt off the stale armed minimum, and a genuine
--- armed departure afterwards still prompts exactly once.
-
-local messages_before_4g = #messages
-local prompts_before_4g = prompt_message_count()
-recon2_unit_1._player = "Lead Two"
-recon2_unit_1._point = { x = 191000, y = 100, z = 200000 } -- 5 km: armed again
-recon_reporting.poll()
-recon2_unit_1._player = nil
-recon2_unit_2._player = nil
-recon_reporting.poll() -- all players gone: abandoned, per-unit minima reset
-
-local abandoned_callback = callbacks[#callbacks]
-local phase4g = {
-    abandoned_event = abandoned_callback and abandoned_callback.event or nil,
-    abandoned_group = abandoned_callback and abandoned_callback.group or nil,
-}
-assert(phase4g.abandoned_event == "abandoned" and phase4g.abandoned_group == 60,
-    "vacating every slot must abandon the flight, got: "
-        .. tostring(phase4g.abandoned_event) .. "/"
-        .. tostring(phase4g.abandoned_group))
-
-recon2_unit_1._player = "Lead Two"
-recon2_unit_1._point = { x = 198000, y = 100, z = 200000 } -- 12 km: reoccupied airborne
-recon_reporting.poll() -- fresh minimum: 12 km, outside the arm distance
-phase4g.reoccupation_messages = #messages - messages_before_4g
-assert(phase4g.reoccupation_messages == 0,
-    "reoccupation must sample fresh, not inherit the abandoned minimum, got: "
-        .. tostring(phase4g.reoccupation_messages))
-
-recon2_unit_1._point = { x = 190000, y = 100, z = 200000 } -- 4 km: armed
-recon_reporting.poll()
-recon2_unit_1._point = { x = 194000, y = 100, z = 200000 } -- 8 km: departed JOIN
-recon_reporting.poll()
-phase4g.late_prompts = prompt_message_count() - prompts_before_4g
-phase4g.root_after_prompt = root_present(60)
-assert(phase4g.late_prompts == 1,
-    "a genuine occupied departure after reoccupation must prompt exactly once, got: "
-        .. tostring(phase4g.late_prompts))
-assert(phase4g.root_after_prompt, "the departure prompt must rebuild the flight menu")
+assert(outside_messages == 0, "presence outside 3 NM must not prompt")
+assert(boundary_text == "Tune your radio to Warden on 251 MHz AM. To check in, select F10 → Warden Intel → Check in with Warden.",
+    "waypoint-2 prompt must use the approved frequency-specific copy")
+assert(#boundary_labels == 1 and boundary_labels[1] == "Check in with Warden",
+    "the check-in F10 entry must remain available until used")
+assert(repeated_messages == 1, "waypoint-2 prompt must fire once per flight")
+assert(#checked_in_labels == 0, "using check-in removes its F10 entry")
 
 -- Phase 5: death evidence + finalize --------------------------------------------------
 
@@ -1146,12 +1064,8 @@ local result = {
     phase2 = phase2,
     phase3 = phase3,
     phase4 = phase4,
-    phase4b = phase4b,
-    phase4c = phase4c,
+    waypoint2 = waypoint2,
     phase4d = phase4d,
-    phase4e = phase4e,
-    phase4f = phase4f,
-    phase4g = phase4g,
     phase5 = phase5,
     phase6 = phase6,
     callbacks = callbacks,

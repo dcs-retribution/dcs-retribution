@@ -175,6 +175,11 @@ class FlightGroupConfigurator:
             joker_fuel=bingo_estimator.estimate_joker(),
             custom_name=self.flight.custom_name,
             laser_codes=laser_codes,
+            cockpit_waypoint2=(
+                (self.group.points[1].position.x, self.group.points[1].position.y)
+                if len(self.group.points) > 1
+                else None
+            ),
         )
 
         self.register_escort_leash()
