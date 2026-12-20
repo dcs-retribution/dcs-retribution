@@ -28,6 +28,7 @@
 * **[Campaigns]** Ability to define motor pool objects which spawn reserve armor
 * **[UX]** Show motorpool reserve, outbound and inbound transfers, and expected inventory in Qt and React views with live updates; hide enemy inventory details unless enemy buy/sell is enabled
 * **[Campaigns]** Motorpool placement is Garage_A-anchored and empty reserve pools are excluded from attack planning; updated placement measurements are documented.
+* **[Campaigns]** New campaigns give each motorpool to its nearest land control point, FARPs and FOBs included, so it is captured with that base; existing saves keep their current owners
 * **[UX]** Add the ability to filter campaigns by version, map, and performance
 * **[Engine]** Bump campaign version to 10.9 for motorpool support
 * **[Modding]** Update UH-60L mod to v2.1.5 including MH-60L DAP

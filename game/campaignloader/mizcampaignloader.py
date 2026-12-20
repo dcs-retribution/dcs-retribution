@@ -634,6 +634,31 @@ class MizCampaignLoader:
         distance = meters(closest.position.distance_to_point(near.position))
         return closest, distance
 
+    def motorpool_owner(self, near: Positioned) -> ControlPoint:
+        """The nearest land control point, which owns the motorpool for good.
+
+        Unlike other objectives, influence zones are ignored: a motorpool parks
+        a control point's own reserve armor, so it belongs to the closest base,
+        FARPs and FOBs included, rather than to a distant airbase whose zone
+        happens to reach it. Motorpools never change owner after the campaign
+        is created; capturing the owner captures them with it.
+        """
+        candidates = [
+            cp
+            for cp in self.theater.controlpoints
+            if cp.cptype
+            not in (
+                ControlPointType.AIRCRAFT_CARRIER_GROUP,
+                ControlPointType.LHA_GROUP,
+                ControlPointType.OFF_MAP,
+            )
+        ]
+        if not candidates:
+            raise RuntimeError(f"No land control point can own motorpool {near}")
+        return min(
+            candidates, key=lambda cp: cp.position.distance_to_point(near.position)
+        )
+
     def add_preset_locations(self) -> None:
         for static in self.offshore_strike_targets:
             closest, distance = self.objective_info(static)
@@ -727,8 +752,7 @@ class MizCampaignLoader:
             )
 
         for static in self.motorpools:
-            closest, distance = self.objective_info(static)
-            closest.preset_locations.motorpools.append(
+            self.motorpool_owner(static).preset_locations.motorpools.append(
                 PresetLocation.from_group(static)
             )
 
