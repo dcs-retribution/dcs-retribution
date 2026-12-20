@@ -404,6 +404,18 @@ class Migrator:
         from game.theater.controlpoint import warn_if_motorpool_inside_capture_zone
         from game.theater.theatergroundobject import MotorpoolGroundObject
 
+        # Motorpools created by this migration in earlier versions were never
+        # registered, so the map could not open them. Register them whether or
+        # not motorpools are enabled, since they stay on the map either way.
+        registry = self.game.db.tgos
+        for cp in self.game.theater.controlpoints:
+            for go in cp.connected_objectives:
+                if (
+                    isinstance(go, MotorpoolGroundObject)
+                    and go.id not in registry.objects
+                ):
+                    registry.add(go.id, go)
+
         if not self.game.settings.motorpool_enabled:
             return
         for cp in self.game.theater.controlpoints:
@@ -415,16 +427,16 @@ class Migrator:
             for location in locations:
                 name = namegen.random_objective_name()
                 warn_if_motorpool_inside_capture_zone(name, location, cp)
-                cp.connected_objectives.append(
-                    MotorpoolGroundObject(
-                        # Codename like every other TGO; the "motorpool" category
-                        # label already says what it is.
-                        name,
-                        location,
-                        cp,
-                        GroupTask.MOTORPOOL,
-                    )
+                tgo = MotorpoolGroundObject(
+                    # Codename like every other TGO; the "motorpool" category
+                    # label already says what it is.
+                    name,
+                    location,
+                    cp,
+                    GroupTask.MOTORPOOL,
                 )
+                cp.connected_objectives.append(tgo)
+                registry.add(tgo.id, tgo)
 
     def _reload_terrain(self) -> None:
         t = self.game.theater.terrain
