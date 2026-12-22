@@ -56,6 +56,7 @@ class DtcCartridgeLoading(Enum):
     OFF = "Off"
     PILOT = "Pilot loads it"
     SPAWN = "Load at spawn"
+    MATCH_START = "Match the start"
 
 
 @unique
@@ -1105,15 +1106,17 @@ class Settings:
         page=MISSION_GENERATOR_PAGE,
         section=GAMEPLAY_SECTION,
         choices={v.value: v for v in DtcCartridgeLoading},
-        default=DtcCartridgeLoading.PILOT,
+        default=DtcCartridgeLoading.MATCH_START,
         detail=(
             "Embed a native DCS Data Transfer Cartridge for every blue client "
-            "flight of a DTC-capable jet: the steerpoints with push times, "
-            "named radio presets (F/A-18C), recovery TACAN/ICLS/ACLS, and the "
-            "SA/HSD picture (front line, the flight's own orbit, tanker and "
-            "AWACS orbits, enemy SAM rings). Pilot loads it: the cartridge "
-            "waits on the jet's DTC page. Load at spawn: the jet loads it by "
-            "itself. Multiplayer clients receive it with the mission download."
+            "flight of a DTC-capable jet: named radio presets, recovery "
+            "TACAN/ICLS/ACLS and the attack lane (F/A-18C), recovery fields "
+            "(F-16C), and the SA/HSD picture (front line, tanker orbits, enemy "
+            "SAM rings). Steerpoints come from the mission as before. "
+            "Match the start: hot, runway and air starts spawn with it loaded, "
+            "and a cold start loads it from the jet's DTC page. Pilot loads it: "
+            "it always waits on the DTC page. Load at spawn: it is always "
+            "loaded. Multiplayer clients receive it with the mission download."
         ),
     )
     ground_start_ai_planes: bool = boolean_option(

@@ -20,8 +20,8 @@ class DtcOptions:
 
     ``enabled`` and ``auto_load`` are tri-states: ``None`` follows the
     campaign-wide ``dtc_cartridge_loading`` setting, ``True``/``False``
-    override it for this flight alone. The section flags select cartridge contents; a section that
-    is off is omitted entirely, leaving the jet's own defaults untouched.
+    override it for this flight alone. The section flags select cartridge
+    contents; a section that is off is left out or empty.
     """
 
     enabled: Optional[bool] = None
@@ -30,19 +30,18 @@ class DtcOptions:
     #: Radio presets with channel names (Hornet only -- the Viper's channel
     #: schema has no name field).
     comms: bool = True
-    #: The flight's steerpoints + route sequence (ETAs, leg speeds), and the
-    #: Hornet's attack lane (SA corridor).
-    route: bool = True
+    #: The path from the IP over the target to the split (Hornet SA corridor).
+    attack_lane: bool = True
     #: Recovery aids: TACAN/ICLS/ACLS pre-tune, FPAS home waypoint and the
     #: TACAN station list (Hornet).
     nav_aids: bool = True
     #: The active front line(s) (SA FLOT lines / HSD GEO lines), and the
     #: Viper's box on a CAS or SEAD flight's working area.
     flot_and_zones: bool = True
-    #: Friendly CAP stations + tanker/AEW&C orbits (SA racetracks; Viper
-    #: anchor steerpoints).
+    #: The flight's own orbit and the tanker/AEW&C orbits (Hornet SA
+    #: racetracks), and a box around each tanker orbit (both jets).
     friendly_orbits: bool = True
-    #: Known enemy SAM threat rings (recon-fogged).
+    #: Enemy SAM threat rings.
     threat_rings: bool = True
     #: Friendly recovery fields as Destination steerpoints (Viper only -- the
     #: Hornet descriptor has no equivalent section).
@@ -56,13 +55,21 @@ class DtcOptions:
             return campaign_default is not DtcCartridgeLoading.OFF
         return self.enabled
 
-    def resolve_auto_load(self, campaign_default: DtcCartridgeLoading) -> bool:
-        """Whether the jet loads the cartridge at spawn."""
+    def resolve_auto_load(
+        self, campaign_default: DtcCartridgeLoading, cold_start: bool
+    ) -> bool:
+        """Whether the jet spawns with the cartridge loaded.
+
+        Matching the start follows the F-16C manual's Pre-Load DTC: a jet that
+        spawns running was loaded on the ground, a cold one was not.
+        """
         from game.settings.settings import DtcCartridgeLoading
 
-        if self.auto_load is None:
-            return campaign_default is DtcCartridgeLoading.SPAWN
-        return self.auto_load
+        if self.auto_load is not None:
+            return self.auto_load
+        if campaign_default is DtcCartridgeLoading.MATCH_START:
+            return not cold_start
+        return campaign_default is DtcCartridgeLoading.SPAWN
 
     @property
     def any_content(self) -> bool:
@@ -70,7 +77,7 @@ class DtcOptions:
         return any(
             (
                 self.comms,
-                self.route,
+                self.attack_lane,
                 self.nav_aids,
                 self.flot_and_zones,
                 self.friendly_orbits,

@@ -1,10 +1,11 @@
 """DTC cartridge generation pass.
 
 Builds one cartridge **per blue client flight** of a DTC-capable airframe
-(FA-18C and F-16C) and binds it to the flight's client units, loading at
-spawn or waiting on the jet's DTC page for the pilot. Per-flight rather than per-type because each flight flies its own
-route -- a package's four Hornet flights get four cartridges, each loading its
-own steerpoints while sharing the mission comm plan and SA picture.
+(FA-18C and F-16C) and binds it to the flight's client units, loaded at spawn
+or waiting on the jet's DTC page for the pilot. Per-flight rather than per-type
+because the orbit, the attack lane, the recovery aids and the nearest tanker are
+the flight's own. The route is not in it: the jet's steerpoints come from the
+mission, which resolves their ground elevations and the generator cannot.
 
 Best-effort by design: a failure building one flight's cartridge skips that
 flight, and a failure anywhere never blocks the mission save (the caller wraps
@@ -87,7 +88,7 @@ class DtcGenerator:
         if cartridge is None:
             return
         self.mission.add_dtc_cartridge(cartridge.name, cartridge.to_json())
-        auto_load = options.resolve_auto_load(loading)
+        auto_load = options.resolve_auto_load(loading, flight.cold_start)
         for unit in clients:
             unit.add_dtc_cartridge(cartridge.name, autoload=auto_load)
         self.cartridges.append(cartridge)

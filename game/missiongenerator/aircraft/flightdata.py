@@ -5,6 +5,7 @@ from datetime import timedelta
 from typing import Optional, TYPE_CHECKING
 
 from dcs.flyingunit import FlyingUnit
+from dcs.point import MovingPoint
 
 from game.callsigns import create_group_callsign_from_unit
 from game.squadrons import Squadron
@@ -18,6 +19,10 @@ if TYPE_CHECKING:
     from game.runways import RunwayData
     from game.theater.player import Player
     from game.utils import Speed
+
+
+#: The first route point's type when the engines are off at spawn.
+_COLD_START_POINTS = ("TakeOffParking", "TakeOffGround")
 
 
 @dataclass(frozen=True)
@@ -89,12 +94,20 @@ class FlightData:
     #: The working area the map draws for this flight (CAS, SEAD...), if any.
     work_zone: Optional[UiZone] = None
 
+    #: The group's route as written to the mission; point 0 is the spawn.
+    route: list[MovingPoint] = field(default_factory=list)
+
     #: Which sections the flight's DTC cartridge carries. Every section is on
     #: by default; the campaign-wide setting is the switch.
     dtc_options: DtcOptions = field(init=False, default_factory=DtcOptions)
 
     def __post_init__(self) -> None:
         self.callsign = create_group_callsign_from_unit(self.units[0])
+
+    @property
+    def cold_start(self) -> bool:
+        """Whether the flight spawns with its engines off."""
+        return bool(self.route) and self.route[0].type in _COLD_START_POINTS
 
     @property
     def client_units(self) -> list[FlyingUnit]:

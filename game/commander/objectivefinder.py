@@ -19,7 +19,6 @@ from game.theater import (
     NavalControlPoint,
     Player,
 )
-from game.ground_forces.ai_ground_planner import reserve_armor_for
 from game.theater.theatergroundobject import (
     BuildingGroundObject,
     IadsGroundObject,
@@ -138,31 +137,43 @@ class ObjectiveFinder:
         for target, _range in targets:
             yield target
 
-    def motorpool_targets(self) -> Iterator[MotorpoolGroundObject]:
-        """Iterates over enemy motorpool depots worth striking this turn.
+    def motorpool_targets(self) -> dict[MotorpoolGroundObject, int]:
+        """Maps each enemy motorpool depot worth striking this turn to its
+        projected unit count.
 
         A motorpool is a target only when it will actually render reserve armor,
-        so membership is gated on the live reserve pool (``reserve_armor_for``)
-        plus the motorpool being enabled with a positive spawn cap. Unlike
+        so membership is gated on the per-TGO shared-cap projection plus the
+        motorpool being enabled with a positive spawn cap. Unlike
         :meth:`strike_targets`, ``is_dead`` is intentionally *not* used: the
         motorpool's groups are repopulated each mission *after* planning runs, so
         ``is_dead`` (which reads ``alive_unit_count``) reflects a stale render
         while the reserve pool is the current source of truth.
+
+        The projection is computed once per control point and carried in the
+        result so the rest of the planning pass (flight sizing, precondition
+        checks) reuses the same counts instead of recomputing them per proposal.
 
         Targets are sorted by proximity to friendly control points, matching the
         behavior of :meth:`strike_targets`.
         """
         settings = self.game.settings
         if not settings.motorpool_enabled or settings.motorpool_spawn_cap <= 0:
-            return
-        candidates: list[MotorpoolGroundObject] = []
+            return {}
+        from game.missiongenerator.motorpoolpopulator import (
+            motorpools_at,
+            projected_motorpool_counts,
+        )
+
+        cap = settings.motorpool_spawn_cap
+        candidates: dict[MotorpoolGroundObject, int] = {}
         for enemy_cp in self.enemy_control_points():
-            if not reserve_armor_for(enemy_cp):
-                continue
-            for ground_object in enemy_cp.ground_objects:
-                if isinstance(ground_object, MotorpoolGroundObject):
-                    candidates.append(ground_object)
-        yield from self._targets_by_range(candidates)
+            motorpools = motorpools_at(enemy_cp)
+            projected_counts = projected_motorpool_counts(motorpools, cap)
+            for motorpool in motorpools:
+                count = projected_counts.get(motorpool.id, 0)
+                if count > 0:
+                    candidates[motorpool] = count
+        return {t: candidates[t] for t in self._targets_by_range(candidates)}
 
     def front_lines(self) -> Iterator[FrontLine]:
         """Iterates over all active front lines in the theater."""

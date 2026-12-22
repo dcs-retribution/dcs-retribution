@@ -20,5 +20,8 @@ class QGroundForcesHQ(QFrame):
     def init_ui(self):
         layout = QGridLayout()
         layout.addWidget(QArmorRecruitmentMenu(self.cp, self.game_model), 0, 0)
-        layout.addWidget(QGroundForcesStrategy(self.cp, self.game_model.game), 0, 1)
+        # Front-line stances are the player's to set only on blue bases; red
+        # stances belong to the AI, and QGroundForcesStrategy assumes blue.
+        if self.cp.captured.is_blue:
+            layout.addWidget(QGroundForcesStrategy(self.cp, self.game_model.game), 0, 1)
         self.setLayout(layout)

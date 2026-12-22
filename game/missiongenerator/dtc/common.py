@@ -10,7 +10,6 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass
-from datetime import datetime, timezone as tz
 from typing import TYPE_CHECKING, Optional
 
 from dcs import Point
@@ -25,30 +24,11 @@ if TYPE_CHECKING:
     from game.missiongenerator.missiondata import MissionData
     from game.radio.radios import RadioFrequency
 
-#: Route-sequence default speed the ME uses when a leg speed is unknown (km/h).
-DEFAULT_LEG_SPEED_KMH = 463.0
-
-#: Sanity clamp for computed leg ground speeds (km/h).
-MIN_LEG_SPEED_KMH = 150.0
-MAX_LEG_SPEED_KMH = 2200.0
-
 #: Waypoint types that are reference marks, not flown route members.
 NON_ROUTE_WAYPOINTS = (
     FlightWaypointType.DIVERT,
     FlightWaypointType.BULLSEYE,
 )
-
-
-def waypoint_display_name(label: str, max_len: int = 24) -> str:
-    """ASCII-fold a waypoint name for cockpit displays.
-
-    Retribution waypoint names carry em-dashes and other punctuation the DDI/
-    DED fonts may not render; fold dashes, drop the rest of non-ASCII, and cap
-    the length.
-    """
-    folded = label.replace("—", "-").replace("–", "-")
-    cleaned = folded.encode("ascii", "ignore").decode("ascii")
-    return " ".join(cleaned.split())[:max_len]
 
 
 def sanitize_short_name(label: str, max_len: int = 5) -> str:
@@ -92,50 +72,6 @@ def frequency_labels(flight: FlightData, mission_data: MissionData) -> dict[floa
     return labels
 
 
-def seconds_of_day(game: Game, when: Optional[datetime]) -> int:
-    """Seconds since Zulu midnight of the mission day -- the cartridge's clock.
-
-    DCS mission time is theater-local, but cartridge times are Zulu. The ME's
-    own DTC manager bases them on ``mission.start_time - SummerTimeDelta*3600``
-    (``me_managerDTC.lua``), and both jets read them against a Zulu system
-    clock: the Hornet's TOT is entered in Zulu (FA-18C guide p123) and the
-    Viper's CRUS TOS page sits beside a System Time that is "based on Zulu time
-    (UTC)" (F-16C guide p103, p107). Emitting local put every ETA out by the
-    map's UTC offset -- +4 h on Caucasus, -8 h on Nevada.
-
-    The base stays the mission day's midnight rather than the wall clock's, so
-    ETAs across a Zulu midnight keep increasing (the editor's TOS field carries
-    a days component for exactly that).
-    """
-    if when is None:
-        return 0
-    start_zulu = game.conditions.start_time.replace(
-        tzinfo=game.theater.timezone
-    ).astimezone(tz.utc)
-    midnight = start_zulu.replace(hour=0, minute=0, second=0, microsecond=0)
-    when_zulu = when.replace(tzinfo=game.theater.timezone).astimezone(tz.utc)
-    return max(0, int((when_zulu - midnight).total_seconds()))
-
-
-def leg_speed_kmh(prev: Optional[FlightWaypoint], current: FlightWaypoint) -> float:
-    """Ground speed for the leg into ``current`` in km/h (the DTC speed unit)."""
-    if (
-        prev is None
-        or prev.tot is None
-        and prev.departure_time is None
-        or current.tot is None
-    ):
-        return DEFAULT_LEG_SPEED_KMH
-    depart = prev.departure_time or prev.tot
-    assert depart is not None
-    elapsed = (current.tot - depart).total_seconds()
-    if elapsed <= 0:
-        return DEFAULT_LEG_SPEED_KMH
-    meters = prev.position.distance_to_point(current.position)
-    speed = meters / elapsed * 3.6
-    return max(MIN_LEG_SPEED_KMH, min(MAX_LEG_SPEED_KMH, speed))
-
-
 def bearing_degrees(start: Point, end: Point) -> float:
     """Map bearing from start to end (0 = north), DCS x=north / y=east."""
     return math.degrees(math.atan2(end.y - start.y, end.x - start.x)) % 360.0
@@ -145,46 +81,32 @@ def is_route_waypoint(waypoint: FlightWaypoint) -> bool:
     return waypoint.waypoint_type not in NON_ROUTE_WAYPOINTS
 
 
+def mission_waypoint_number(
+    flight: FlightData, waypoint_type: FlightWaypointType
+) -> Optional[int]:
+    """The number the jet gives a flight-plan waypoint, or None if it has none.
+
+    The jet numbers the mission's route, spawn point first as 0. A flight that
+    spawns in the air has lost the waypoints behind it, so the flight plan's own
+    index can be too high.
+    """
+    for waypoint in flight.waypoints:
+        if waypoint.waypoint_type != waypoint_type:
+            continue
+        target = (waypoint.position.x, waypoint.position.y)
+        for number, point in enumerate(flight.route):
+            if number and (point.position.x, point.position.y) == target:
+                return number
+    return None
+
+
 def is_target_waypoint(waypoint: FlightWaypoint) -> bool:
     """A point the flight attacks, by type -- never by the attached target list.
 
     Retribution hangs that list on the ingress point too, so the task can be
-    built; reading it put the target symbol on the IP (the Viper's HSD
-    triangle, the Hornet's route flag).
+    built, so reading it would take the IP for the target.
     """
     return "TARGET" in waypoint.waypoint_type.name
-
-
-def steerpoint_altitude(waypoint: FlightWaypoint) -> float:
-    """The steerpoint's altitude in metres MSL: what the .miz route gives the jet.
-
-    Both jets carry two altitude fields, the point's ``alt`` and the route
-    leg's (``routeAltitude`` / ``NAV_ROUTE[].alt``), and the cockpit shows the
-    first: a Viper flown with ``alt`` 131 ft and ``routeAltitude`` 22,000 ft
-    read ELEV 131 on the DED. Without a cartridge the jet takes ELEV from the
-    mission-editor waypoint altitude, so the mirror carries the same number.
-    The generator has no terrain height source, so a point the .miz puts on
-    the deck (a client flight's flyover waypoints) or plans AGL reads 0 here;
-    the route entry keeps its AGL encoding for the DTC Manager.
-    """
-    if waypoint.flyover or waypoint.alt_type == "RADIO":
-        return 0.0
-    return waypoint.alt.meters
-
-
-def leg_altitude(waypoint: FlightWaypoint) -> tuple[float, int]:
-    """Altitude for the route entry, in metres + DTC altitudeType (1 MSL, 2 AGL).
-
-    The DTC Manager resolves AGL against terrain (``tmpAlt + getAltitude(x, y)``,
-    Hornet ``ROUTE_SEQ.lua``); the jet displays the point's ``alt`` instead.
-    """
-    if waypoint.flyover:
-        return 0.0, 2
-    return waypoint.alt.meters, 2 if waypoint.alt_type == "RADIO" else 1
-
-
-def _altitude_msl(waypoint: FlightWaypoint) -> float:
-    return waypoint.alt.meters if waypoint.alt_type == "BARO" else 0.0
 
 
 @dataclass(frozen=True)
@@ -195,8 +117,6 @@ class SupportTrack:
     kind: str  # "CAP" | "TKR" | "AWACS"
     start: Point
     end: Point
-    #: The orbit's planned altitude, metres MSL (0 when the plan is AGL).
-    altitude_m: float = 0.0
     #: Half-width of the box drawn around the orbit; None for the default.
     half_width_m: Optional[float] = None
 
@@ -254,7 +174,6 @@ def _tracks_of_types(
                 kind=kind_by_type[flight.flight_type],
                 start=start,
                 end=end,
-                altitude_m=_orbit_altitude(flight),
                 half_width_m=support_half_width(flight),
             )
         )
@@ -265,13 +184,6 @@ def _tracks_of_types(
 #: preference order: the hold point is where the flight actually orbits while
 #: it waits, the join point is the next best fix.
 _HOLD_WAYPOINTS = (FlightWaypointType.LOITER, FlightWaypointType.JOIN)
-
-
-def _orbit_altitude(flight: FlightData) -> float:
-    for waypoint in flight.waypoints:
-        if waypoint.waypoint_type == FlightWaypointType.PATROL_TRACK:
-            return _altitude_msl(waypoint)
-    return 0.0
 
 
 def own_orbit_track(flight: FlightData) -> Optional[SupportTrack]:
@@ -290,7 +202,6 @@ def own_orbit_track(flight: FlightData) -> Optional[SupportTrack]:
             kind="CAP",
             start=start,
             end=end,
-            altitude_m=_orbit_altitude(flight),
         )
     for waypoint_type in _HOLD_WAYPOINTS:
         for waypoint in flight.waypoints:
@@ -301,7 +212,6 @@ def own_orbit_track(flight: FlightData) -> Optional[SupportTrack]:
                     kind="HOLD",
                     start=position,
                     end=position,
-                    altitude_m=_altitude_msl(waypoint),
                 )
     return None
 

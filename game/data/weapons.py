@@ -97,11 +97,17 @@ class Weapon:
         return self.pydcs_data["name"]
 
     def __setstate__(self, state: dict[str, Any]) -> None:
-        # Update any existing models with new data on load.
+        # Update any existing models with new data on load. A weapon that no longer
+        # exists (e.g. a mod dropped it) keeps its saved state so it stays hashable;
+        # Loadout.__setstate__ removes it from loadouts.
         updated = Weapon.with_clsid(state["clsid"])
         if updated is not None:
             state.update(updated.__dict__)
-            self.__dict__.update(state)
+        self.__dict__.update(state)
+
+    @property
+    def is_known(self) -> bool:
+        return self.clsid == "<CLEAN>" or Weapon.with_clsid(self.clsid) is not None
 
     @classmethod
     def register(cls, weapon: Weapon) -> None:

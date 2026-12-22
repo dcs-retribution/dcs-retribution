@@ -2,8 +2,8 @@
 
 Locks the cartridge JSON shapes against the format mined from the DCS ME's own
 DTC editor (``CoreMods/aircraft/<type>/DTC``) + a working MP mission: the
-``DTC/<name>.dtc`` files, the per-unit ``DTC.Cartridges``/``AutoLoad`` block,
-ETA/TOS as seconds since midnight, and the SA/HSD elements.
+``DTC/<name>.dtc`` files, the per-unit ``DTC.Cartridges``/``AutoLoad`` block and
+the SA/HSD elements.
 """
 
 from __future__ import annotations
@@ -12,18 +12,20 @@ import dataclasses
 import json
 import math
 import zipfile
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Optional
 
 import pytest
-from dcs.mission import Mission
+from dcs.mission import Mission, StartType as DcsStartType
 from dcs.planes import FA_18C_hornet
+from dcs.point import MovingPoint
 from dcs.terrain import Caucasus
 
 from game.ato.flighttype import FlightType
 from game.ato.flightwaypointtype import FlightWaypointType
+from game.missiongenerator.aircraft.flightdata import FlightData
 from game.missiongenerator.dtc import DtcGenerator
 from game.missiongenerator.dtc.cartridge import DtcCartridge
 from game.missiongenerator.dtc.common import (
@@ -31,9 +33,9 @@ from game.missiongenerator.dtc.common import (
     SUPPORT_ORBIT_DIAMETER_M,
     SupportTrack,
     known_enemy_threat_sites,
+    mission_waypoint_number,
     red_land_boundary,
     sanitize_short_name,
-    seconds_of_day,
     support_boxes,
     support_half_width,
     support_tracks,
@@ -53,16 +55,6 @@ class Pt:
 
     def distance_to_point(self, other: "Pt") -> float:
         return math.hypot(self.x - other.x, self.y - other.y)
-
-
-#: The waypoint types the flight plans mark as flyovers, which the miz then
-#: puts on the deck for a client flight.
-_FLYOVER_TYPES = (
-    FlightWaypointType.CAS,
-    FlightWaypointType.TARGET_GROUP_LOC,
-    FlightWaypointType.TARGET_POINT,
-    FlightWaypointType.TARGET_SHIP,
-)
 
 
 class _FakeUnit:
@@ -111,9 +103,6 @@ def _waypoint(
         tot=tot,
         departure_time=None,
         targets=targets or [],
-        # The flight-plan builders set flyover on the points a client flight
-        # gets on the deck; these fakes mirror that by type.
-        flyover=waypoint_type in _FLYOVER_TYPES,
     )
 
 
@@ -139,6 +128,11 @@ def _runway(name: str, atc_mhz: Optional[float] = None) -> Any:
     )
 
 
+def _mission_route(waypoints: list[Any]) -> list[Any]:
+    """The group's points: the spawn, then the flight plan from waypoint 1."""
+    return [SimpleNamespace(position=w.position) for w in waypoints]
+
+
 def _flight(
     *,
     dcs_id: str = "FA-18C_hornet",
@@ -151,6 +145,7 @@ def _flight(
     arrival: Optional[Any] = None,
     dtc_options: Optional[DtcOptions] = None,
     patrol_speed: Optional[Speed] = None,
+    cold_start: bool = True,
 ) -> Any:
     intra = _freq(258.5)
     return SimpleNamespace(
@@ -169,6 +164,8 @@ def _flight(
         dtc_options=dtc_options if dtc_options is not None else DtcOptions(),
         patrol_speed=patrol_speed,
         work_zone=None,
+        cold_start=cold_start,
+        route=_mission_route(waypoints or []),
     )
 
 
@@ -211,15 +208,13 @@ def _mission_data(flights: list[Any], carriers: Optional[list[Any]] = None) -> A
 
 def _game(
     *,
-    loading: DtcCartridgeLoading = DtcCartridgeLoading.PILOT,
+    loading: DtcCartridgeLoading = DtcCartridgeLoading.MATCH_START,
     controlpoints: Optional[list[Any]] = None,
 ) -> Any:
     return SimpleNamespace(
         settings=SimpleNamespace(dtc_cartridge_loading=loading),
-        conditions=SimpleNamespace(start_time=datetime(1988, 7, 15, 7, 0)),
         theater=SimpleNamespace(
             terrain=SimpleNamespace(name="Caucasus", airports={}),
-            timezone=timezone(timedelta(hours=4)),
             conflicts=lambda: [],
             controlpoints=controlpoints or [],
         ),
@@ -266,31 +261,6 @@ def test_channel_names_pass_the_dtc_filter() -> None:
     assert sanitize_short_name("CVN-71") == "CVN71"
     assert sanitize_short_name("Overlord 1-1") == "OVERL"
     assert sanitize_short_name("Arco") == "ARCO"
-
-
-def test_eta_is_seconds_since_zulu_midnight() -> None:
-    """Cartridge times are Zulu, not the local mission clock: the ME's own DTC
-    manager subtracts the terrain's SummerTimeDelta, and both jets read TOT/TOS
-    against a Zulu system clock. Caucasus is UTC+4, so 07:19:13 local is
-    03:19:13Z."""
-    game = _game()
-    assert (
-        seconds_of_day(game, datetime(1988, 7, 15, 7, 19, 13))
-        == 3 * 3600 + 19 * 60 + 13
-    )
-    assert seconds_of_day(game, None) == 0
-
-
-def test_eta_keeps_climbing_across_zulu_midnight() -> None:
-    """The base is the mission day's Zulu midnight, not the wall clock's, so a
-    sortie that crosses 00:00Z still hands the jet increasing times."""
-    game = _game()
-    game.conditions.start_time = datetime(1988, 7, 15, 22, 0)  # 18:00Z
-    before = seconds_of_day(game, datetime(1988, 7, 15, 23, 30))  # 19:30Z
-    after = seconds_of_day(game, datetime(1988, 7, 16, 5, 30))  # 01:30Z next day
-    assert before == 19 * 3600 + 30 * 60
-    assert after == 25 * 3600 + 30 * 60
-    assert after > before
 
 
 def test_threat_sites_list_every_red_sam() -> None:
@@ -378,20 +348,10 @@ def test_hornet_cartridge_shape() -> None:
     data = payload["data"]
     assert data["terrain"] == "Caucasus"
 
-    # Waypoints: numbered to MATCH THE KNEEBOARD -- its row 0 (takeoff) is not
-    # emitted, so STPT n is kneeboard waypoint n.
-    nav_pts = data["WYPT"]["NAV_PTS"]
-    assert [w["wypt_num"] for w in nav_pts] == [1, 2]
-    assert [w["text_note"] for w in nav_pts] == ["TARGET", "LANDING"]
-    assert all(w["R1"] for w in nav_pts)
-    assert [w["R1_order"] for w in nav_pts] == [1, 2]
-
-    # Route sequence: ETA absolute seconds, target flagged, routes 2/3 empty.
-    route = data["WYPT"]["NAV_ROUTE"]
-    assert route[1] == [] and route[2] == []
-    assert route[0]["STPT1"]["ETA"] == 3 * 3600 + 30 * 60  # 07:30 local, UTC+4
-    assert route[0]["STPT1"]["TGT"] is True
-    assert route[0]["STPT2"]["TGT"] is False
+    # The steerpoints stay the mission's: the editor's mirror flag, no points.
+    assert data["WYPT"]["mirror_NAV_PTS"] is True
+    assert data["WYPT"]["NAV_PTS"] == []
+    assert data["WYPT"]["NAV_ROUTE"] == [[], [], []]
 
     # NAV settings: the boat card pre-tuned.
     nav_settings = data["WYPT"]["NAV_SETTINGS"]
@@ -433,24 +393,32 @@ def test_hornet_cartridge_shape() -> None:
 
 def test_hornet_designates_the_bullseye_as_the_aa_waypoint() -> None:
     """The A/A waypoint has to BE a waypoint in the database (EA guide p158),
-    and the jet's stock slot 59 is past anything our routes emit."""
+    and the jet's stock slot 59 is past anything our routes carry."""
     flight, mission_data, game = _hornet_fixture()
     flight.waypoints = list(flight.waypoints) + [
         _waypoint("BULLSEYE", FlightWaypointType.BULLSEYE, 5000, 5000, 0, None)
     ]
+    flight.route = _mission_route(flight.waypoints)
     data = json.loads(
         build_hornet_cartridge(flight, mission_data, game, "H").to_json()
     )["data"]
-    nav_pts = data["WYPT"]["NAV_PTS"]
-    assert nav_pts[-1]["text_note"] == "BULLSEYE"
-    bulls = nav_pts[-1]["wypt_num"]
     assert data["WYPT"]["NAV_SETTINGS"]["AA_Waypoint"] == {
-        "AA_WP_Number": bulls,
+        "AA_WP_Number": 3,
         "AA_WP_Enabled": True,
     }
-    # A reference point, never a flown leg.
-    assert nav_pts[-1]["R1"] is False
-    assert f"STPT{bulls}" not in data["WYPT"]["NAV_ROUTE"][0]
+
+
+def test_waypoint_numbers_follow_the_mission_route() -> None:
+    """A flight that spawns in the air has lost the waypoints behind it, so its
+    home and bullseye carry lower numbers than the flight plan's."""
+    flight, _, _ = _hornet_fixture()
+    landing = FlightWaypointType.LANDING_POINT
+    # Home is the takeoff field, so the spawn point sits on the same spot.
+    assert mission_waypoint_number(flight, landing) == 2
+    spawn = SimpleNamespace(position=Pt(70000, 85000))
+    flight.route = [spawn, *_mission_route(flight.waypoints[2:])]
+    assert mission_waypoint_number(flight, landing) == 1
+    assert mission_waypoint_number(flight, FlightWaypointType.BULLSEYE) is None
 
 
 def test_hornet_land_start_tunes_the_departure_fields_tacan() -> None:
@@ -494,18 +462,9 @@ def test_viper_cartridge_shape() -> None:
     cartridge = build_viper_cartridge(flight, mission_data, game, "Test F-16C")
     data = json.loads(cartridge.to_json())["data"]
 
-    nav_pts = data["MPD"]["NAV_PTS"]
-    # Route first (kneeboard row 0 / takeoff not emitted, so STPT n matches
-    # the kneeboard), then the tanker + CAP anchors as extra steerpoints.
-    assert [p["note"] for p in nav_pts] == [
-        "TARGET",
-        "LANDING",
-        "TKR ARCO",
-    ]
-    assert nav_pts[0]["TOS"] == 3 * 3600 + 30 * 60  # 07:30 local, UTC+4
-    assert nav_pts[0]["isTOSEnabled"] is True
-    assert nav_pts[2]["R1"] is False
-    assert [p["type"] for p in nav_pts] == ["TGT", "STPT", "STPT"]
+    # The steerpoints stay the mission's: the editor's mirror flag, no points.
+    assert data["MPD"]["mirror_NAV_PTS"] is True
+    assert data["MPD"]["NAV_PTS"] == []
 
     threat = data["MPD"]["THREAT_PTS"]
     assert len(threat) == 1
@@ -516,56 +475,6 @@ def test_viper_cartridge_shape() -> None:
     # No COMM section: the Viper's schema has no channel names, so it could
     # only mirror the Radio table the miz already carries.
     assert "COMM" not in data
-
-
-def test_viper_marks_the_target_and_the_run_in() -> None:
-    """The HSD draws STPT as a circle, IP as a square and TGT as a triangle
-    (EA guide p202), so the ingress and the target read at a glance."""
-    flight, mission_data, game = _hornet_fixture()
-    flight.aircraft_type = SimpleNamespace(dcs_unit_type=SimpleNamespace(id="F-16C_50"))
-    flight.waypoints = [
-        _waypoint("TAKEOFF", FlightWaypointType.TAKEOFF, 0, 0, 0, None),
-        _waypoint("IP", FlightWaypointType.INGRESS_STRIKE, 100, 100, 3000, None),
-        _waypoint(
-            "TARGET",
-            FlightWaypointType.TARGET_POINT,
-            200,
-            200,
-            0,
-            None,
-            targets=[object()],
-        ),
-        _waypoint("EGRESS", FlightWaypointType.NAV, 300, 300, 3000, None),
-        _waypoint("LANDING", FlightWaypointType.LANDING_POINT, 0, 0, 0, None),
-    ]
-    data = json.loads(build_viper_cartridge(flight, mission_data, game, "V").to_json())[
-        "data"
-    ]
-    route = data["MPD"]["NAV_PTS"][:4]
-    assert [p["type"] for p in route] == ["IP", "TGT", "STPT", "STPT"]
-    # The id prefix stays STPT whatever the sub-type is (the editor's own rule).
-    assert [p["id"] for p in route] == ["STPT1", "STPT2", "STPT3", "STPT4"]
-
-
-def test_viper_route_stops_at_the_auto_sequencing_limit() -> None:
-    """The jet auto-sequences only from STPT 1-20 (EA guide p223); a longer
-    route would silently stop advancing itself past 20, and the support anchors
-    must still land in the 21-25 tail rather than being dropped."""
-    flight, mission_data, game = _hornet_fixture()
-    flight.aircraft_type = SimpleNamespace(dcs_unit_type=SimpleNamespace(id="F-16C_50"))
-    flight.waypoints = [
-        _waypoint("TAKEOFF", FlightWaypointType.TAKEOFF, 0, 0, 0, None)
-    ] + [
-        _waypoint(f"NAV{i}", FlightWaypointType.NAV, i * 100, i * 100, 3000, None)
-        for i in range(1, 25)
-    ]
-    data = json.loads(build_viper_cartridge(flight, mission_data, game, "V").to_json())[
-        "data"
-    ]
-    nav_pts = data["MPD"]["NAV_PTS"]
-    assert [p["note"] for p in nav_pts[:20]] == [f"NAV{i}" for i in range(1, 21)]
-    assert [p["note"] for p in nav_pts[20:]] == ["TKR ARCO"]
-    assert nav_pts[-1]["number"] == 21
 
 
 def test_viper_geo_lines_stay_inside_their_partition(
@@ -591,64 +500,6 @@ def test_viper_geo_lines_stay_inside_their_partition(
     assert geo[-1]["id"] == "GEO_LINES55"
     # The boundary is L1 only; the fixture's tanker box takes L2.
     assert all(point["L1"] for point in geo if point["note"] == "FLOT")
-
-
-def test_viper_never_writes_the_bullseye_steerpoint(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """STPT 25 is the jet's bullseye, configured from the miz on load (EA guide
-    p325). A support anchor written there replaced it, so every bullseye
-    readout pointed at the orbit; the anchors stop at 24."""
-    from dcs.mapping import Point
-
-    flight, mission_data, game = _hornet_fixture()
-    flight.aircraft_type = SimpleNamespace(dcs_unit_type=SimpleNamespace(id="F-16C_50"))
-    flight.waypoints = [
-        _waypoint("TAKEOFF", FlightWaypointType.TAKEOFF, 0, 0, 0, None)
-    ] + [
-        _waypoint(f"NAV{i}", FlightWaypointType.NAV, i * 100, i * 100, 3000, None)
-        for i in range(1, 25)
-    ]
-    terrain = game.theater.terrain
-    monkeypatch.setattr(
-        "game.missiongenerator.dtc.viper.support_tracks",
-        lambda _md: [
-            SupportTrack(
-                callsign=f"TKR{n}",
-                kind="TKR",
-                start=Point(float(n * 1000), 0.0, terrain),
-                end=Point(float(n * 1000), 5000.0, terrain),
-                altitude_m=6000.0,
-            )
-            for n in range(10)
-        ],
-    )
-    data = json.loads(build_viper_cartridge(flight, mission_data, game, "V").to_json())[
-        "data"
-    ]
-    numbers = [p["number"] for p in data["MPD"]["NAV_PTS"]]
-    assert numbers == list(range(1, 25))
-
-
-def test_hornet_flags_one_target_per_sequence() -> None:
-    """ROUTE_SEQ.lua refuses a second TGT in a sequence."""
-    flight, mission_data, game = _hornet_fixture()
-    second = _waypoint(
-        "TARGET 2",
-        FlightWaypointType.TARGET_POINT,
-        61000,
-        81000,
-        7620,
-        datetime(1988, 7, 15, 7, 31),
-        targets=[object()],
-    )
-    flight.waypoints = flight.waypoints[:2] + [second] + flight.waypoints[2:]
-    route = json.loads(
-        build_hornet_cartridge(flight, mission_data, game, "H").to_json()
-    )["data"]["WYPT"]["NAV_ROUTE"][0]
-    assert "STPT2" in route  # the second target is on the sequence
-    flagged = [name for name, leg in route.items() if leg["TGT"]]
-    assert flagged == ["STPT1"]
 
 
 def test_red_land_boundary_chains_the_fronts(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -764,68 +615,6 @@ def test_viper_destinations_stop_at_the_partition_end() -> None:
     assert dest[-1]["id"] == "DEST99"
 
 
-def test_a_steerpoints_alt_is_the_altitude_the_miz_gives_the_jet() -> None:
-    """The point's ``alt`` is what the cockpit shows (a Viper flown with ``alt``
-    131 ft / ``routeAltitude`` 22,000 ft read ELEV 131 on the DED), and without a
-    cartridge the jet takes it from the mission-editor waypoint altitude. So an
-    en-route point carries its planned altitude. A point the miz puts on the deck
-    reads 0: the generator has no terrain height source. The route entry keeps
-    the AGL encoding the DTC Manager resolves (``tmpAlt + getAltitude(x, y)``,
-    Hornet ``ROUTE_SEQ.lua``).
-    """
-    takeoff = _waypoint("TAKEOFF", FlightWaypointType.TAKEOFF, 0, 0, 0, None)
-    nav = _waypoint("NAV", FlightWaypointType.NAV, 10000, 0, 6705, None)
-    target = _waypoint(
-        "TARGET", FlightWaypointType.TARGET_GROUP_LOC, 60000, 80000, 6705, None
-    )
-    land = _waypoint("LANDING", FlightWaypointType.LANDING_POINT, 0, 0, 58, None)
-    # Kneeboard row 0 (takeoff) is not emitted; the rest land on STPT 1/2/3.
-    flight = _flight(waypoints=[takeoff, nav, target, land])
-    mission_data = _mission_data([flight])
-    game = _game()
-
-    hornet = json.loads(
-        build_hornet_cartridge(flight, mission_data, game, "Test FA-18C").to_json()
-    )["data"]
-    nav_pts = hornet["WYPT"]["NAV_PTS"]
-    route = hornet["WYPT"]["NAV_ROUTE"][0]
-    # Nav point: the 6705 m it is flown at, in both fields.
-    assert nav_pts[0]["alt"] == 6705
-    assert route["STPT1"]["alt"] == 6705 and route["STPT1"]["altitudeType"] == 1
-    # Target: on the deck in the miz (0 AGL), ground unknown here: 0.
-    assert nav_pts[1]["alt"] == 0
-    assert route["STPT2"]["alt"] == 0 and route["STPT2"]["altitudeType"] == 2
-    # Landing: the field's own elevation.
-    assert nav_pts[2]["alt"] == 58
-
-    flight.aircraft_type = SimpleNamespace(dcs_unit_type=SimpleNamespace(id="F-16C_50"))
-    viper = json.loads(
-        build_viper_cartridge(flight, mission_data, game, "Test F-16C").to_json()
-    )["data"]
-    steerpoints = viper["MPD"]["NAV_PTS"]
-    assert steerpoints[0]["alt"] == 6705 and steerpoints[0]["routeAltitude"] == 6705
-    assert steerpoints[1]["alt"] == 0 and steerpoints[1]["routeAltitude"] == 0
-    assert steerpoints[1]["altitudeType"] == 2
-    assert steerpoints[2]["alt"] == 58
-
-
-def test_the_hornets_waypoint_elevation_stays_inside_the_editors_range() -> None:
-    """WYPT_NAV.lua clamps a waypoint elevation to -2000..25000 ft; the route
-    entry (ROUTE_SEQ.lua) allows 80,000 ft, so a high leg keeps its number
-    there."""
-    takeoff = _waypoint("TAKEOFF", FlightWaypointType.TAKEOFF, 0, 0, 0, None)
-    high = _waypoint("NAV", FlightWaypointType.NAV, 10000, 0, 9144, None)
-    land = _waypoint("LANDING", FlightWaypointType.LANDING_POINT, 0, 0, 0, None)
-    flight = _flight(waypoints=[takeoff, high, land])
-    hornet = json.loads(
-        build_hornet_cartridge(
-            flight, _mission_data([flight]), _game(), "Cap"
-        ).to_json()
-    )["data"]["WYPT"]
-    assert hornet["NAV_PTS"][0]["alt"] == pytest.approx(25000 * 0.3048)
-    assert hornet["NAV_ROUTE"][0]["STPT1"]["alt"] == 9144
-
-
 def test_unit_dict_and_miz_round_trip(tmp_path: Path) -> None:
     mission = Mission(Caucasus())
     usa = mission.country("USA")
@@ -906,7 +695,7 @@ def test_generator_builds_only_blue_client_supported_flights(
     ]
     assert len(generator.cartridges) == 2
     # Bound to the clients and written into the mission under the same name.
-    # The pilot loads it by default.
+    # A cold start waits for the pilot by default.
     assert flights[0].client_units[0].dtc_autoload is False
     assert flights[0].client_units[0].dtc_cartridges[0]["name"] == built[0]
     assert set(generator.mission.dtc_cartridges) == set(built)
@@ -923,16 +712,68 @@ def test_generator_respects_the_setting(monkeypatch: pytest.MonkeyPatch) -> None
     assert generator.cartridges == []
 
 
-def test_generator_loads_at_spawn_when_set(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(
+    "loading, cold_start, loaded",
+    [
+        (DtcCartridgeLoading.MATCH_START, True, False),
+        (DtcCartridgeLoading.MATCH_START, False, True),
+        (DtcCartridgeLoading.PILOT, False, False),
+        (DtcCartridgeLoading.SPAWN, True, True),
+    ],
+)
+def test_generator_loads_at_spawn_by_setting_and_start(
+    monkeypatch: pytest.MonkeyPatch,
+    loading: DtcCartridgeLoading,
+    cold_start: bool,
+    loaded: bool,
+) -> None:
     def fake_builder(f: Any, md: Any, g: Any, name: str) -> DtcCartridge:
         return DtcCartridge(name, "FA-18C_hornet", "Caucasus", {})
 
     monkeypatch.setitem(CARTRIDGE_BUILDERS, "FA-18C_hornet", fake_builder)
-    flights = [_flight(), _flight(dtc_options=DtcOptions(auto_load=False))]
-    _generator(_game(loading=DtcCartridgeLoading.SPAWN), flights).generate()
-    assert flights[0].client_units[0].dtc_autoload is True
+    flights = [
+        _flight(cold_start=cold_start),
+        _flight(cold_start=cold_start, dtc_options=DtcOptions(auto_load=not loaded)),
+    ]
+    _generator(_game(loading=loading), flights).generate()
+    assert flights[0].client_units[0].dtc_autoload is loaded
     # A per-flight choice wins over the campaign setting.
-    assert flights[1].client_units[0].dtc_autoload is False
+    assert flights[1].client_units[0].dtc_autoload is not loaded
+
+
+@pytest.mark.parametrize(
+    "start, cold",
+    [
+        (DcsStartType.Cold, True),
+        (DcsStartType.Warm, False),
+        (DcsStartType.Runway, False),
+    ],
+)
+def test_a_cold_start_is_read_from_the_group(start: DcsStartType, cold: bool) -> None:
+    mission = Mission(Caucasus())
+    group = mission.flight_group_from_airport(
+        mission.country("USA"),
+        "Start",
+        FA_18C_hornet,
+        mission.terrain.airports["Kutaisi"],
+        start_type=start,
+    )
+    data = FlightData.__new__(FlightData)
+    data.route = group.points
+    assert data.cold_start is cold
+
+
+def test_an_air_or_roadbase_start_is_read_from_the_group() -> None:
+    data = FlightData.__new__(FlightData)
+    for point_type, cold in (
+        ("Turning Point", False),
+        ("TakeOffGround", True),
+        ("TakeOffGroundHot", False),
+    ):
+        point = MovingPoint(Pt(0, 0))  # type: ignore[arg-type]
+        point.type = point_type
+        data.route = [point]
+        assert data.cold_start is cold
 
 
 def test_generator_survives_a_builder_failure(
@@ -991,13 +832,12 @@ def test_all_sections_off_builds_no_cartridge(
 def test_hornet_sections_are_omitted_when_off() -> None:
     flight, mission_data, game = _hornet_fixture()
     flight.dtc_options = DtcOptions(
-        comms=False, route=False, friendly_orbits=False, threat_rings=False
+        comms=False, attack_lane=False, friendly_orbits=False, threat_rings=False
     )
     cartridge = build_hornet_cartridge(flight, mission_data, game, "Trimmed")
     data = json.loads(cartridge.to_json())["data"]
     assert "COMM" not in data
-    # nav_aids stays on: WYPT present with the boat tuned but no steerpoints.
-    assert data["WYPT"]["NAV_PTS"] == []
+    # nav_aids stays on: the boat is tuned.
     assert data["WYPT"]["NAV_SETTINGS"]["TACAN"]["OnOff"] is True
     # flot_and_zones stays on: SA present, but no CAP orbits and no MEZ rings.
     assert data["SA"]["CAP_PTS"] == []
@@ -1007,25 +847,16 @@ def test_hornet_sections_are_omitted_when_off() -> None:
     flight.dtc_options = DtcOptions(
         nav_aids=False, flot_and_zones=False, friendly_orbits=False, threat_rings=False
     )
-    cartridge = build_hornet_cartridge(flight, mission_data, game, "Route Only")
+    cartridge = build_hornet_cartridge(flight, mission_data, game, "Lane Only")
     data = json.loads(cartridge.to_json())["data"]
-    assert "SA" not in data
-    assert len(data["WYPT"]["NAV_PTS"]) == 2  # kneeboard rows 1..N
-    assert data["WYPT"]["NAV_SETTINGS"]["TACAN"]["OnOff"] is False
+    assert "WYPT" not in data
+    assert data["SA"]["CAP_PTS"] == []
 
 
 def test_viper_sections_are_omitted_when_off() -> None:
     flight, mission_data, game = _hornet_fixture()
     flight.aircraft_type = SimpleNamespace(dcs_unit_type=SimpleNamespace(id="F-16C_50"))
-    flight.dtc_options = DtcOptions(route=False, destinations=False)
-    cartridge = build_viper_cartridge(flight, mission_data, game, "Anchors Only")
-    data = json.loads(cartridge.to_json())["data"]
-    assert "COMM" not in data
-    # Route off, friendly orbits on: only the support anchors load.
-    assert [p["note"] for p in data["MPD"]["NAV_PTS"]] == ["TKR ARCO"]
-
     flight.dtc_options = DtcOptions(
-        route=False,
         nav_aids=False,
         flot_and_zones=False,
         friendly_orbits=False,
@@ -1034,7 +865,6 @@ def test_viper_sections_are_omitted_when_off() -> None:
     )
     cartridge = build_viper_cartridge(flight, mission_data, game, "Threats Only")
     data = json.loads(cartridge.to_json())["data"]
-    assert data["MPD"]["NAV_PTS"] == []
     assert data["MPD"]["GEO_LINES"] == []
     assert len(data["MPD"]["THREAT_PTS"]) == 1
 
@@ -1134,17 +964,6 @@ def test_a_flight_without_an_orbit_gets_a_track_at_its_hold() -> None:
     assert data["Default_CAP_Point"] == 1
 
 
-def test_the_hold_stand_in_reaches_the_viper_too() -> None:
-    flight, mission_data, game = _hornet_fixture()
-    _with_hold(flight)
-    flight.aircraft_type = SimpleNamespace(dcs_unit_type=SimpleNamespace(id="F-16C_50"))
-    nav_pts = json.loads(
-        build_viper_cartridge(flight, mission_data, game, "Hold").to_json()
-    )["data"]["MPD"]["NAV_PTS"]
-    # The route takes 1-3 (hold, target, landing); the anchors follow.
-    assert [p["note"] for p in nav_pts[3:]] == ["HOLD WIZAR", "TKR ARCO"]
-
-
 def test_viper_dest_paints_the_enemy_field_being_worked_over() -> None:
     """An OCA Viper wants the target field on the HSD, and only the DEST
     partition draws an airfield: it lands right after the briefed divert."""
@@ -1180,33 +999,6 @@ def test_only_the_stock_hornet_and_viper_take_a_cartridge() -> None:
     """The F-14B(U) sets the DTC flag too but its descriptor is a different
     schema; the plain F-14B and the CJS Super Hornets take none."""
     assert set(CARTRIDGE_BUILDERS) == {"FA-18C_hornet", "F-16C_50"}
-
-
-def test_an_ingress_carrying_the_target_list_is_still_an_ip() -> None:
-    """Retribution attaches the target list to the ingress point so the task
-    can be built. That must not make it the target on the HSD or the route."""
-    flight, mission_data, game = _hornet_fixture()
-    flight.waypoints = [
-        _waypoint("TAKEOFF", FlightWaypointType.TAKEOFF, 0, 0, 0, None),
-        _waypoint(
-            "IP", FlightWaypointType.INGRESS_STRIKE, 100, 100, 3000, None, targets=[1]
-        ),
-        _waypoint(
-            "TARGET", FlightWaypointType.TARGET_POINT, 200, 200, 0, None, targets=[1]
-        ),
-        _waypoint("LANDING", FlightWaypointType.LANDING_POINT, 0, 0, 0, None),
-    ]
-    route = json.loads(
-        build_hornet_cartridge(flight, mission_data, game, "IP").to_json()
-    )["data"]["WYPT"]["NAV_ROUTE"][0]
-    assert route["STPT1"]["TGT"] is False
-    assert route["STPT2"]["TGT"] is True
-
-    flight.aircraft_type = SimpleNamespace(dcs_unit_type=SimpleNamespace(id="F-16C_50"))
-    nav_pts = json.loads(
-        build_viper_cartridge(flight, mission_data, game, "IP").to_json()
-    )["data"]["MPD"]["NAV_PTS"]
-    assert [p["type"] for p in nav_pts[:3]] == ["IP", "TGT", "STPT"]
 
 
 def _orbit_track(callsign: str, kind: str, length_m: float) -> Any:
@@ -1447,7 +1239,7 @@ def test_hornet_lane_runs_from_the_ip_over_the_target_to_the_split() -> None:
         "CORR_1_PT_3",
     ]
 
-    flight.dtc_options = DtcOptions(route=False)
+    flight.dtc_options = DtcOptions(attack_lane=False)
     assert _hornet_sa(flight, mission_data, game)["CORRIDORS"] == []
 
 

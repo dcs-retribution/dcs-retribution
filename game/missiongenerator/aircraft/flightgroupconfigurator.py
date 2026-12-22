@@ -176,6 +176,7 @@ class FlightGroupConfigurator:
             custom_name=self.flight.custom_name,
             laser_codes=laser_codes,
             patrol_speed=patrol_speed,
+            route=self.group.points,
             work_zone=(
                 flight_plan.ui_zone()
                 if isinstance(flight_plan, UiZoneDisplay)

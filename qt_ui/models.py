@@ -371,17 +371,112 @@ class TransferModel(QAbstractListModel):
     """The model for a ground unit transfer."""
 
     TransferRole = Qt.ItemDataRole.UserRole
+    inventory_changed = Signal()
+    #: Emitted with a human-readable reason when a submit or cancel was
+    #: rejected because the UI is not authorized to mutate the transfer.
+    authorization_failed = Signal(str)
 
     def __init__(self, game_model: GameModel) -> None:
         super().__init__()
         self.game_model = game_model
+        #: Snapshot of whether RED rows are currently visible to the model.
+        #: ``_all_transfers`` reads this rather than re-checking the live setting
+        #: on every call so that row contents never change silently; visibility
+        #: changes are applied atomically inside ``sync_game_and_visibility``.
+        self._red_visible: bool = self._compute_red_visible()
+        sim_controller = getattr(self.game_model, "sim_controller", None)
+        if sim_controller is not None:
+            sim_controller.sim_update.connect(self.on_sim_update)
+
+    def _compute_red_visible(self) -> bool:
+        """Whether RED rows are visible given the current game state."""
+        game = self.game_model.game
+        if game is None:
+            return False
+        return bool(getattr(game.settings, "enable_enemy_buy_sell", False))
+
+    @staticmethod
+    def owner_of(transfer: TransferOrder) -> Player:
+        return transfer.player
 
     @property
     def transfers(self) -> PendingTransfers:
         return self.game_model.game.coalition_for(player=Player.BLUE).transfers
 
+    def _transfers_for(self, player: Player) -> PendingTransfers:
+        return self.game_model.game.coalition_for(player=player).transfers
+
+    def _is_transfer_authorized(self, transfer: TransferOrder) -> bool:
+        """Whether the UI is allowed to mutate this transfer's ownership.
+
+        Uses the same RED-visibility snapshot as ``_all_transfers`` and the
+        insert path so that a mutation can never be authorized against rows
+        the model does not show (or inserted while hidden). The snapshot is
+        refreshed by ``sync_game_and_visibility``, which the settings dialog
+        calls after a successful settings application.
+        """
+        return transfer.player.is_blue or (transfer.player.is_red and self._red_visible)
+
+    def _emit_authorization_failure(self, transfer: TransferOrder, action: str) -> None:
+        """Announces a rejected submit/cancel so views can show the reason."""
+        if transfer.player.is_neutral:
+            reason = "neutral bases cannot be managed."
+        else:
+            reason = "enemy inventory management is disabled."
+        self.authorization_failed.emit(
+            f"Cannot {action} the transfer from {transfer.origin.name} to "
+            f"{transfer.destination.name}: {reason}"
+        )
+
+    def _all_transfers(self) -> list[TransferOrder]:
+        if self.game_model.game is None:
+            return []
+        transfers = list(self._transfers_for(Player.BLUE).pending_transfers)
+        if self._red_visible:
+            transfers.extend(self._transfers_for(Player.RED).pending_transfers)
+        return transfers
+
     def rowCount(self, parent: QModelIndex = QModelIndex()) -> int:
-        return self.transfers.pending_transfer_count
+        return len(self._all_transfers())
+
+    def sync_game_and_visibility(self) -> None:
+        """Re-snapshot RED-visibility, resetting the model if it changed.
+
+        Called from ``GameModel.set`` after game replacement, and from the
+        settings dialog after a successful settings application. When the
+        visibility snapshot changes, the snapshot is updated strictly inside
+        ``beginResetModel``/``endResetModel`` so views are notified and row
+        contents never change silently.
+        """
+        new_red_visible = self._compute_red_visible()
+        self.beginResetModel()
+        self._red_visible = new_red_visible
+        self.endResetModel()
+
+    @staticmethod
+    def _is_transfer_relevant_update(events: GameUpdateEvents) -> bool:
+        """Whether a simulation update batch may have changed pending transfers.
+
+        A plain simulation tick does not touch transfers, so it must not reset
+        the model or trigger ground inventory refreshes. Supply-route updates
+        cover transfer creation, cancellation and route changes; motorpool
+        updates cover inventory changes from transfers completing; simulation
+        completion is the final transfer-processing update before the turn
+        reloads the model via ``GameModel.set``.
+        """
+        return bool(
+            events.updated_supply_routes
+            or events.updated_tgos
+            or events.simulation_complete
+        )
+
+    def on_sim_update(self, events: GameUpdateEvents) -> None:
+        """Refresh pending transfers replaced during turn processing."""
+        if not self._is_transfer_relevant_update(events):
+            return
+        self.beginResetModel()
+        self.endResetModel()
+        self.inventory_changed.emit()
 
     def data(self, index: QModelIndex, role: int = Qt.ItemDataRole.DisplayRole) -> Any:
         if not index.isValid():
@@ -407,10 +502,36 @@ class TransferModel(QAbstractListModel):
 
     def new_transfer(self, transfer: TransferOrder, now: datetime) -> None:
         """Updates the game with the new unit transfer."""
-        self.beginInsertRows(QModelIndex(), self.rowCount(), self.rowCount())
-        # TODO: Needs to regenerate base inventory tab.
-        self.transfers.new_transfer(transfer, now)
+        if not self._is_transfer_authorized(transfer):
+            self._emit_authorization_failure(transfer, "create")
+            return
+        if transfer.player.is_blue:
+            insert_row = len(self._transfers_for(Player.BLUE).pending_transfers)
+        else:
+            insert_row = self.rowCount()
+        self.beginInsertRows(QModelIndex(), insert_row, insert_row)
+        events = GameUpdateEvents()
+        self._transfers_for(self.owner_of(transfer)).new_transfer(transfer, now, events)
         self.endInsertRows()
+        # The Qt model supplies its own event batch, so it owns the mid-turn
+        # motorpool refresh that PendingTransfers performs only on its
+        # standalone path. Without it the published payload carries stale
+        # motorpool buckets. Both ends refresh: the destination's inbound
+        # units change even though its reserve does not. The replan is
+        # targeted by Game.refresh_motorpools, which only rebuilds the
+        # opposing ATO when it actually targets one of these motorpools.
+        replanned = self.game_model.game.refresh_motorpools(
+            transfer.origin,
+            transfer.destination,
+            events=events,
+            replan_opposing_coalition=True,
+        )
+        if replanned:
+            # The replan cleared and rebuilt red.ato.packages in place, which
+            # AtoModel reads live without a change notification.
+            self.game_model.red_ato_model.replace_from_game(player=False)
+        EventStream.put_nowait(events)
+        self.inventory_changed.emit()
 
     def cancel_transfer_at_index(self, index: QModelIndex) -> None:
         """Cancels the planned unit transfer at the given index."""
@@ -418,15 +539,37 @@ class TransferModel(QAbstractListModel):
 
     def cancel_transfer(self, transfer: TransferOrder) -> None:
         """Cancels the planned unit transfer at the given index."""
-        index = self.transfers.index_of_transfer(transfer)
+        if not self._is_transfer_authorized(transfer):
+            self._emit_authorization_failure(transfer, "cancel")
+            return
+        transfers = self._transfers_for(self.owner_of(transfer))
+        visible_transfers = self._all_transfers()
+        if transfer not in visible_transfers:
+            self._emit_authorization_failure(transfer, "cancel")
+            return
+        index = visible_transfers.index(transfer)
         self.beginRemoveRows(QModelIndex(), index, index)
-        # TODO: Needs to regenerate base inventory tab.
-        self.transfers.cancel_transfer(transfer)
+        events = GameUpdateEvents()
+        transfers.cancel_transfer(transfer, events)
         self.endRemoveRows()
+        # Same ownership of the mid-turn refresh as new_transfer: the Qt model
+        # publishes its own batch, so it refreshes motorpools before publishing.
+        replanned = self.game_model.game.refresh_motorpools(
+            transfer.origin,
+            transfer.destination,
+            events=events,
+            replan_opposing_coalition=True,
+        )
+        if replanned:
+            # The replan cleared and rebuilt red.ato.packages in place, which
+            # AtoModel reads live without a change notification.
+            self.game_model.red_ato_model.replace_from_game(player=False)
+        EventStream.put_nowait(events)
+        self.inventory_changed.emit()
 
     def transfer_at_index(self, index: QModelIndex) -> TransferOrder:
         """Returns the transfer located at the given index."""
-        return self.transfers.transfer_at_index(index.row())
+        return self._all_transfers()[index.row()]
 
 
 class AirWingModel(QAbstractListModel):
@@ -596,6 +739,9 @@ class GameModel:
         self.game = game
         self.ato_model.replace_from_game(player=True)
         self.red_ato_model.replace_from_game(player=False)
+        # The transfer model snapshots RED-visibility; re-sync after the game
+        # object is replaced so its visible rows match the new game's settings.
+        self.transfer_model.sync_game_and_visibility()
 
     def get(self) -> Game:
         if self.game is None:

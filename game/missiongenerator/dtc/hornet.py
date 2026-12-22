@@ -5,10 +5,9 @@ Sections emitted (schema mined from ``CoreMods/aircraft/FA-18C/DTC``):
 * ``COMM`` -- COMM1/COMM2 mirroring the unit's ``Radio`` table, each channel
   named (<=5 chars) after what it tunes. The names are what the miz cannot
   carry; the frequencies are the miz's own, so the cartridge changes none.
-* ``WYPT`` -- the flight's waypoints as named steerpoints + the Route 1
-  sequence with per-leg altitude/speed/ETA, and ``NAV_SETTINGS`` that auto-tune
-  the recovery TACAN / ICLS / ACLS from the carrier's card and the FPAS home
-  waypoint.
+* ``WYPT`` -- ``NAV_SETTINGS`` only: the recovery TACAN / ICLS / ACLS from the
+  carrier's card, the FPAS home waypoint and the A/A waypoint. The steerpoints
+  stay the mission's own (``mirror_NAV_PTS``, the editor's mirror checkbox).
 * ``SA`` -- the front lines chained into one continuous boundary across the
   FLOT lines; the flight's OWN orbit as the
   first, pre-selected CAP_PTS racetrack (its patrol track, or a stand-in at
@@ -19,7 +18,7 @@ Sections emitted (schema mined from ``CoreMods/aircraft/FA-18C/DTC``):
 * ``TCN`` -- the TACAN stations: the friendly boats, the home, arrival and
   divert fields, then the map's other ground TACANs nearest the route first.
 
-Limits honored from the ME editor: 59 waypoints, 9 CAP points, 3 FAOR + 3
+Limits honored from the ME editor: 9 CAP points, 3 FAOR + 3
 FLOT lines of 7 points, one corridor of 14, 40 MEZ threats, 10 TACANs.
 """
 
@@ -28,24 +27,20 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING, Any, Optional
 
+from game.ato.flightwaypointtype import FlightWaypointType
 from game.dcs.beacons import Beacon, Beacons
 from game.missiongenerator.dtc.cartridge import DtcCartridge
 from game.missiongenerator.dtc.common import (
     SupportTrack,
     decimate_open,
     frequency_labels,
-    leg_altitude,
-    steerpoint_altitude,
     red_land_boundary,
     support_boxes,
     is_route_waypoint,
-    is_target_waypoint,
     known_enemy_threat_sites,
-    leg_speed_kmh,
+    mission_waypoint_number,
     own_orbit_track,
-    seconds_of_day,
     support_tracks,
-    waypoint_display_name,
 )
 
 if TYPE_CHECKING:
@@ -56,7 +51,6 @@ if TYPE_CHECKING:
 
 HORNET_UNIT_TYPE = "FA-18C_hornet"
 
-MAX_WAYPOINTS = 59
 MAX_CAP_POINTS = 9
 MAX_LINE_POINTS = 7
 MAX_FLOT_LINES = 3
@@ -113,113 +107,25 @@ def _build_comm(flight: FlightData, mission_data: MissionData) -> dict[str, Any]
     return comm
 
 
-def _oa_defaults(index: int) -> dict[str, Any]:
-    """The offset-aimpoint boilerplate every ME-authored waypoint carries."""
-    return {
-        "isOA": False,
-        "idOA": f"OA{index}",
-        "idOA_Line": f"OA{index}Line",
-        "OA_X": 0,
-        "OA_Y": 0,
-        "OA_Alt": 0,
-        "OA_Bearing": 0,
-        "OA_Bearing_Units": 1,
-        "OA_Range": 0,
-        "OA_Range_Units": 1,
-        "OA_DeltaX": 0,
-        "OA_DeltaY": 0,
-        "OA_Elevation_Units": 1,
-    }
-
-
-def _nav_settings_defaults(home_wypt: int) -> dict[str, Any]:
-    """The module's stock (everything off) NAV settings, for a cartridge whose
-    planner turned the recovery-aids section off."""
-    return {
-        "TACAN": {"Mode": 1, "Channel": 1, "ChannelMode": 1, "OnOff": False},
-        "ICLS": {"Channel": 1, "OnOff": False},
-        "ACLS": {"Frequency": 225.0, "OnOff": False},
-        "AA_Waypoint": {"AA_WP_Number": 59, "AA_WP_Enabled": False},
-        "Home_Waypoint": {"FPAS_HOME_WP": home_wypt},
-        "Altitude_Warning": {"Warn_Alt_Rdr": 500, "Warn_Alt_Baro": 2000},
-    }
-
-
-#: WYPT_NAV.lua's own limits on a waypoint's elevation. The route entry's cap
-#: is 80,000 ft (ROUTE_SEQ.lua), so a leg above 25,000 ft keeps its number there.
-_WYPT_ALT_MIN_M = -2000 * 0.3048
-_WYPT_ALT_MAX_M = 25000 * 0.3048
-
-
 def _build_wypt(
     flight: FlightData, game: Game, carrier: Optional[CarrierInfo]
 ) -> dict[str, Any]:
-    options = flight.dtc_options
-    nav_pts: list[dict[str, Any]] = []
-    route_one: dict[str, Any] = {}
-    home_wypt = 1
-    aa_wypt: Optional[int] = None
-    route_order = 0
-    target_flagged = False
-    prev_route_wp = None
-    # The kneeboard numbers the flight plan from 0 (row 0 = takeoff/spawn).
-    # Skip that row so the jet's STPT n IS the kneeboard's waypoint n — the
-    # flown off-by-one had every briefed number shifted (target "wp 4" was
-    # STPT 5 in the jet). The dropped point is where the jet spawns anyway.
-    waypoints = flight.waypoints[1 : MAX_WAYPOINTS + 1] if options.route else []
-    for number, waypoint in enumerate(waypoints, start=1):
-        on_route = is_route_waypoint(waypoint)
-        route_alt_m, altitude_type = leg_altitude(waypoint)
-        entry: dict[str, Any] = {
-            "wypt_num": number,
-            "id": f"STPT{number}",
-            "text_note": waypoint_display_name(waypoint.display_name or waypoint.name),
-            "note": "",
-            "x": waypoint.position.x,
-            "y": waypoint.position.y,
-            # The HSI's waypoint elevation, the number the miz route gives the
-            # jet; NAV_ROUTE below carries the DTC Manager's planning copy.
-            "alt": min(
-                max(steerpoint_altitude(waypoint), _WYPT_ALT_MIN_M), _WYPT_ALT_MAX_M
-            ),
-            "altitudeType": altitude_type,
-            "velocityType": 3,
-            "R1": on_route,
-            "R2": False,
-            "R3": False,
-        }
-        entry.update(_oa_defaults(number))
-        if on_route:
-            route_order += 1
-            entry["R1_order"] = route_order
-            route_one[f"STPT{number}"] = {
-                "route_num": 1,
-                "wypt_num": number,
-                "alt": route_alt_m,
-                "altitudeType": entry["altitudeType"],
-                "speed": leg_speed_kmh(prev_route_wp, waypoint),
-                "ETA": seconds_of_day(game, waypoint.tot),
-                "FIX_Time": waypoint.tot is not None,
-                # One TGT per sequence (ROUTE_SEQ.lua): the first target.
-                "TGT": is_target_waypoint(waypoint) and not target_flagged,
-            }
-            target_flagged = target_flagged or is_target_waypoint(waypoint)
-            prev_route_wp = waypoint
-        nav_pts.append(entry)
-        if "LANDING" in waypoint.waypoint_type.name:
-            home_wypt = number
-        elif waypoint.waypoint_type.name == "BULLSEYE":
-            aa_wypt = number
-    if options.nav_aids:
-        nav_settings = _build_nav_settings(flight, carrier, home_wypt, aa_wypt)
-    else:
-        nav_settings = _nav_settings_defaults(home_wypt)
+    """The recovery aids, with the route left to the mission.
+
+    ``mirror_NAV_PTS`` is the editor's "take it from the mission" checkbox. No
+    cartridge DCS ships pairs False with an empty list, so never write that.
+    """
     return {
-        "NAV_PTS": nav_pts,
-        "NAV_ROUTE": [route_one, [], []],
-        "NAV_SETTINGS": nav_settings,
+        "NAV_PTS": [],
+        "NAV_ROUTE": [[], [], []],
+        "NAV_SETTINGS": _build_nav_settings(
+            flight,
+            carrier,
+            mission_waypoint_number(flight, FlightWaypointType.LANDING_POINT) or 1,
+            mission_waypoint_number(flight, FlightWaypointType.BULLSEYE),
+        ),
         "terrain": game.theater.terrain.name,
-        "mirror_NAV_PTS": False,
+        "mirror_NAV_PTS": True,
     }
 
 
@@ -240,14 +146,14 @@ def _build_nav_settings(
     flight: FlightData,
     carrier: Optional[CarrierInfo],
     home_wypt: int,
-    aa_wypt: Optional[int] = None,
+    aa_wypt: Optional[int],
 ) -> dict[str, Any]:
     """Recovery aids plus the A/A (bullseye) waypoint designation.
 
     The A/A waypoint has to BE a waypoint in the database (EA guide p158), and
     designating it is otherwise three cockpit presses the pilot makes every
-    sortie. We point it at the bullseye we already emit rather than the jet's
-    stock slot 59, which our routes never reach.
+    sortie. We point it at the bullseye the mission route carries rather than
+    the jet's stock slot 59, which our routes never reach.
     """
     # A land start tunes the departure field's TACAN when it has one; a boat
     # recovery keeps the boat's card; otherwise the arrival's.
@@ -506,7 +412,7 @@ def _build_sa(
 
     return {
         "CAP_PTS": caps,
-        "CORRIDORS": _build_corridors(flight) if options.route else [],
+        "CORRIDORS": _build_corridors(flight) if options.attack_lane else [],
         "FAOR_FLOT": {"FAOR": faor_lines, "FLOT": flot_lines},
         "MEZ_THRTS": threats,
         "SETTINGS": _sa_settings(),
@@ -563,10 +469,15 @@ def build_hornet_cartridge(
     # defaults stand.
     if options.comms:
         data["COMM"] = _build_comm(flight, mission_data)
-    if options.route or options.nav_aids:
+    if options.nav_aids:
         carrier = _find_carrier(flight, mission_data)
         data["WYPT"] = _build_wypt(flight, game, carrier)
-    if options.flot_and_zones or options.friendly_orbits or options.threat_rings:
+    if (
+        options.attack_lane
+        or options.flot_and_zones
+        or options.friendly_orbits
+        or options.threat_rings
+    ):
         data["SA"] = _build_sa(flight, mission_data, game)
     return DtcCartridge(
         name=name, unit_type=HORNET_UNIT_TYPE, terrain=terrain, data=data

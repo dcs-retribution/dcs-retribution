@@ -55,6 +55,7 @@ if TYPE_CHECKING:
     from .navmesh import NavMesh
     from .sim import GameUpdateEvents
     from .squadrons import AirWing
+    from .theater import ControlPoint
     from .threatzones import ThreatZones
 
 COMMISION_UNIT_VARIETY = 4
@@ -334,11 +335,11 @@ class Game:
         # since the coalition-specific finalization handles transit network updates and
         # transfer processing. If in the other order, units may be delivered to captured
         # bases, and freshly delivered units will spawn one leg through their journey.
-        self.blue.end_turn()
-        self.red.end_turn()
+        self.blue.end_turn(events)
+        self.red.end_turn(events)
 
         for control_point in self.theater.controlpoints:
-            control_point.process_turn(self)
+            control_point.process_turn(self, events)
 
         # Movable ship TGOs snap to their destination and re-parent to the
         # nearest friendly CP. Runs after captures are committed (process_results
@@ -491,10 +492,16 @@ class Game:
             self.compute_threat_zones(events)
 
         # Plan Coalition specific turn
+        # Reconcile motorpool projections with the current reserve before either
+        # coalition plans, so both sides snapshot up-to-date strike targets. This
+        # publishes the reconciled TGOs even when no browser is connected because
+        # the event batch is emitted by the caller.
+        self.refresh_motorpools(*self.theater.controlpoints, events=events)
+
         if for_blue:
-            self.blue.initialize_turn(self.turn == 0 and squadrons_start_full)
+            self.blue.initialize_turn(self.turn == 0 and squadrons_start_full, events)
         if for_red:
-            self.red.initialize_turn(self.turn == 0 and squadrons_start_full)
+            self.red.initialize_turn(self.turn == 0 and squadrons_start_full, events)
 
         # Plan GroundWar
         self.ground_planners = {}
@@ -509,6 +516,65 @@ class Game:
             self.compute_unculled_zones(events)
 
         events.begin_new_turn()
+
+    def refresh_motorpools(
+        self,
+        *control_points: ControlPoint,
+        events: GameUpdateEvents,
+        replan_opposing_coalition: bool = False,
+    ) -> bool:
+        """Reconciles motorpool projections on the game thread and marks the
+        affected TGOs for publication.
+
+        API payload building never reconciles, so this must be called at every
+        genuine mid-turn entry point that changes a control point's reserve or
+        pending orders. Publishing the event batch remains the caller's job.
+
+        Args:
+            control_points: The control points whose motorpools changed.
+            events: Event batch to mark the reconciled TGOs in.
+            replan_opposing_coalition: True for mid-turn armor changes that may
+                have invalidated an enemy strike package. Replans only the
+                coalition opposing the affected control points, and only when
+                its ATO currently packages a mission against one of their
+                motorpools. A replan clears and rebuilds the entire ATO, so the
+                player's ATO is never replanned here; end-of-turn changes must
+                not replan because only part of the theater has processed.
+
+        Returns:
+            True if an opposing coalition's ATO was replanned, so UI models
+            holding that ATO must be reset.
+        """
+        from game.missiongenerator.motorpoolpopulator import MotorpoolPopulator
+        from game.theater.theatergroundobject import MotorpoolGroundObject
+
+        points = [cp for cp in control_points if cp.captured is not Player.NEUTRAL]
+        if not points:
+            return False
+        MotorpoolPopulator(self).populate_control_points(points)
+        events.update_motorpools_at(*points)
+        if not replan_opposing_coalition:
+            return False
+
+        replanned = False
+        for point in points:
+            opponent = point.captured.opponent
+            # Blue is always the player coalition, and a replan rebuilds the
+            # whole ATO, so the player's planning is never reset by a transfer
+            # or reserve change.
+            if opponent.is_blue:
+                continue
+            if not any(
+                isinstance(package.target, MotorpoolGroundObject)
+                and package.target.control_point is point
+                for package in self.ato_for(opponent).packages
+            ):
+                continue
+            self.initialize_turn(
+                events, for_red=opponent.is_red, for_blue=opponent.is_blue
+            )
+            replanned = True
+        return replanned
 
     def message(self, title: str, text: str = "") -> None:
         self.informations.append(Information(title, text, turn=self.turn))
