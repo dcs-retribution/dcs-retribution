@@ -1102,7 +1102,7 @@ class Settings:
         ),
     )
     dtc_cartridge_loading: DtcCartridgeLoading = choices_option(
-        "DTC data cartridges (F/A-18C, F-16C)",
+        "DTC data cartridges (F/A-18C, F-16C, F-14B(U))",
         page=MISSION_GENERATOR_PAGE,
         section=GAMEPLAY_SECTION,
         choices={v.value: v for v in DtcCartridgeLoading},
@@ -1111,8 +1111,8 @@ class Settings:
             "Embed a native DCS Data Transfer Cartridge for every blue client "
             "flight of a DTC-capable jet: named radio presets, recovery "
             "TACAN/ICLS/ACLS and the attack lane (F/A-18C), recovery fields "
-            "(F-16C), and the SA/HSD picture (front line, tanker orbits, enemy "
-            "SAM rings). Steerpoints come from the mission as before. "
+            "(F-16C), the datalink send-to list (F-14B(U)), and on every jet the "
+            "front line, tanker orbits and enemy SAM sites. Steerpoints come from the mission as before. "
             "Match the start: hot, runway and air starts spawn with it loaded, "
             "and a cold start loads it from the jet's DTC page. Pilot loads it: "
             "it always waits on the DTC page. Load at spawn: it is always "

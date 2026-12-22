@@ -1027,10 +1027,8 @@ def test_generator_skips_a_builder_that_returns_none(
     assert flight.client_units[0].dtc_cartridges == []
 
 
-def test_only_the_stock_hornet_and_viper_take_a_cartridge() -> None:
-    """The F-14B(U) sets the DTC flag too but its descriptor is a different
-    schema; the plain F-14B and the CJS Super Hornets take none."""
-    assert set(CARTRIDGE_BUILDERS) == {"FA-18C_hornet", "F-16C_50"}
+def test_the_plain_f14b_and_the_super_hornets_take_no_cartridge() -> None:
+    assert set(CARTRIDGE_BUILDERS) == {"FA-18C_hornet", "F-16C_50", "F-14BU"}
 
 
 def _orbit_track(callsign: str, kind: str, length_m: float) -> Any:

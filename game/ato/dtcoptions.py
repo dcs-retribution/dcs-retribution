@@ -21,21 +21,22 @@ class DtcOptions:
 
     #: None follows the campaign-wide ``dtc_cartridge_loading`` setting.
     loading: Optional[DtcCartridgeLoading] = None
-    #: Radio presets with channel names (Hornet only -- the Viper's channel
-    #: schema has no name field).
+    #: Radio presets with channel names (Hornet; the Viper's channel schema has
+    #: no name field), and the F-14B(U)'s datalink send-to list.
     comms: bool = True
     #: The path from the IP over the target to the split (Hornet SA corridor).
     attack_lane: bool = True
     #: Recovery aids: TACAN/ICLS/ACLS pre-tune, FPAS home waypoint and the
-    #: TACAN station list (Hornet).
+    #: TACAN station list (Hornet); the bullseye, divert and defended points
+    #: (F-14B(U)).
     nav_aids: bool = True
-    #: The active front line(s) (SA FLOT lines / HSD GEO lines), and the
+    #: The active front line(s) (SA FLOT, HSD GEO or plot lines), and the
     #: Viper's box on a CAS or SEAD flight's working area.
     flot_and_zones: bool = True
     #: The flight's own orbit and the tanker/AEW&C orbits (Hornet SA
-    #: racetracks), and a box around each tanker orbit (both jets).
+    #: racetracks, F-14B(U) points), and a box around each tanker orbit.
     friendly_orbits: bool = True
-    #: Enemy SAM threat rings.
+    #: Enemy SAM sites, as rings where the jet draws them.
     threat_rings: bool = True
     #: Friendly recovery fields as Destination steerpoints (Viper only -- the
     #: Hornet descriptor has no equivalent section).

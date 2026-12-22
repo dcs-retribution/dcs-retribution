@@ -1,7 +1,7 @@
 """DTC cartridge generation pass.
 
 Builds one cartridge **per blue client flight** of a DTC-capable airframe
-(FA-18C and F-16C) and binds it to the flight's client units, loaded at spawn
+(FA-18C, F-16C and F-14B(U)) and binds it to the flight's client units, loaded at spawn
 or waiting on the jet's DTC page for the pilot. Per-flight rather than per-type
 because the orbit, the attack lane, the recovery aids and the nearest tanker are
 the flight's own. The route is not in it: the jet's steerpoints come from the
@@ -25,6 +25,11 @@ from game.missiongenerator.dtc.hornet import (
     HORNET_UNIT_TYPE,
     build_hornet_cartridge,
 )
+from game.missiongenerator.dtc.tomcat import (
+    TOMCAT_SECTIONS,
+    TOMCAT_UNIT_TYPE,
+    build_tomcat_cartridge,
+)
 from game.missiongenerator.dtc.viper import (
     VIPER_SECTIONS,
     VIPER_UNIT_TYPE,
@@ -43,20 +48,20 @@ CartridgeBuilder = Callable[..., Optional[DtcCartridge]]
 
 #: DCS unit type id -> cartridge builder. Capability is the unit DB's ``DTC``
 #: flag plus a matching ``<module>/DTC/<type>_DTC.lua`` -- the descriptor folder
-#: alone is not enough (the CH-47F ships one and sets ``DTC = false``). The
-#: ``F-14BU`` sets the flag too but its descriptor is a different schema and is
-#: not built here. The CJS Super Hornets also qualify but are deliberately not
-#: built: their descriptor has no SA table, and everything else a cartridge
+#: alone is not enough (the CH-47F ships one and sets ``DTC = false``). The CJS
+#: Super Hornets also qualify but are deliberately not built: their descriptor has no SA table, and everything else a cartridge
 #: could give them already reaches the jet through the miz.
 CARTRIDGE_BUILDERS: dict[str, CartridgeBuilder] = {
     HORNET_UNIT_TYPE: build_hornet_cartridge,
     VIPER_UNIT_TYPE: build_viper_cartridge,
+    TOMCAT_UNIT_TYPE: build_tomcat_cartridge,
 }
 
 #: DCS unit type id -> the sections its cartridge can carry (option -> label).
 CARTRIDGE_SECTIONS: dict[str, dict[str, str]] = {
     HORNET_UNIT_TYPE: HORNET_SECTIONS,
     VIPER_UNIT_TYPE: VIPER_SECTIONS,
+    TOMCAT_UNIT_TYPE: TOMCAT_SECTIONS,
 }
 
 
