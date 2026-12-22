@@ -7,9 +7,9 @@ from typing import Optional, TYPE_CHECKING
 from dcs.flyingunit import FlyingUnit
 from dcs.point import MovingPoint
 
+from game.ato.dtcoptions import DtcOptions
 from game.callsigns import create_group_callsign_from_unit
 from game.squadrons import Squadron
-from game.missiongenerator.dtc.options import DtcOptions
 
 if TYPE_CHECKING:
     from game.ato import FlightType, FlightWaypoint, Package
@@ -97,9 +97,8 @@ class FlightData:
     #: The group's route as written to the mission; point 0 is the spawn.
     route: list[MovingPoint] = field(default_factory=list)
 
-    #: Which sections the flight's DTC cartridge carries. Every section is on
-    #: by default; the campaign-wide setting is the switch.
-    dtc_options: DtcOptions = field(init=False, default_factory=DtcOptions)
+    #: The flight's DTC cartridge choices, from the Edit Flight dialog.
+    dtc_options: DtcOptions = field(default_factory=DtcOptions)
 
     def __post_init__(self) -> None:
         self.callsign = create_group_callsign_from_unit(self.units[0])

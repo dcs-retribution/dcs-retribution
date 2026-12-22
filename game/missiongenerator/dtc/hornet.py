@@ -51,6 +51,16 @@ if TYPE_CHECKING:
 
 HORNET_UNIT_TYPE = "FA-18C_hornet"
 
+#: The ``DtcOptions`` sections this cartridge can carry, as the DTC tab names them.
+HORNET_SECTIONS = {
+    "comms": "Radio presets with channel names",
+    "nav_aids": "TACAN, ICLS, ACLS and home waypoint",
+    "attack_lane": "Attack lane from the IP to the split",
+    "flot_and_zones": "Front line",
+    "friendly_orbits": "Own, tanker and AWACS orbits",
+    "threat_rings": "Enemy SAM rings",
+}
+
 MAX_CAP_POINTS = 9
 MAX_LINE_POINTS = 7
 MAX_FLOT_LINES = 3

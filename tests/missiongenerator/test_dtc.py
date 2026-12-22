@@ -23,6 +23,7 @@ from dcs.planes import FA_18C_hornet
 from dcs.point import MovingPoint
 from dcs.terrain import Caucasus
 
+from game.ato.dtcoptions import DtcOptions
 from game.ato.flighttype import FlightType
 from game.ato.flightwaypointtype import FlightWaypointType
 from game.missiongenerator.aircraft.flightdata import FlightData
@@ -40,8 +41,10 @@ from game.missiongenerator.dtc.common import (
     support_half_width,
     support_tracks,
 )
-from game.missiongenerator.dtc.generator import CARTRIDGE_BUILDERS
-from game.missiongenerator.dtc.options import DtcOptions
+from game.missiongenerator.dtc.generator import (
+    CARTRIDGE_BUILDERS,
+    CARTRIDGE_SECTIONS,
+)
 from game.missiongenerator.dtc.hornet import build_hornet_cartridge
 from game.missiongenerator.dtc.viper import build_viper_cartridge
 from game.settings.settings import DtcCartridgeLoading
@@ -739,7 +742,14 @@ def test_generator_loads_at_spawn_by_setting_and_start(
     monkeypatch.setitem(CARTRIDGE_BUILDERS, "FA-18C_hornet", fake_builder)
     flights = [
         _flight(cold_start=cold_start),
-        _flight(cold_start=cold_start, dtc_options=DtcOptions(auto_load=not loaded)),
+        _flight(
+            cold_start=cold_start,
+            dtc_options=DtcOptions(
+                loading=(
+                    DtcCartridgeLoading.PILOT if loaded else DtcCartridgeLoading.SPAWN
+                )
+            ),
+        ),
     ]
     _generator(_game(loading=loading), flights).generate()
     assert flights[0].client_units[0].dtc_autoload is loaded
@@ -804,17 +814,35 @@ def test_per_flight_override_beats_the_campaign_setting(
     # Campaign OFF, flight forced ON -> builds.
     generator = _generator(
         _game(loading=DtcCartridgeLoading.OFF),
-        [_flight(callsign="Force On", dtc_options=DtcOptions(enabled=True))],
+        [
+            _flight(
+                callsign="Force On",
+                dtc_options=DtcOptions(loading=DtcCartridgeLoading.PILOT),
+            )
+        ],
     )
     generator.generate()
     assert len(generator.cartridges) == 1
     # Campaign ON, flight forced OFF -> skipped.
     generator = _generator(
         _game(),
-        [_flight(callsign="Force Off", dtc_options=DtcOptions(enabled=False))],
+        [
+            _flight(
+                callsign="Force Off",
+                dtc_options=DtcOptions(loading=DtcCartridgeLoading.OFF),
+            )
+        ],
     )
     generator.generate()
     assert generator.cartridges == []
+
+
+def _bare_options() -> DtcOptions:
+    options = DtcOptions()
+    for field in dataclasses.fields(DtcOptions):
+        if field.type == "bool":
+            setattr(options, field.name, False)
+    return options
 
 
 def test_all_sections_off_builds_no_cartridge(
@@ -827,9 +855,7 @@ def test_all_sections_off_builds_no_cartridge(
     )
     # Every section flag off, whatever flags exist: a section added later must
     # not quietly revive this cartridge.
-    bare = DtcOptions(
-        **{f.name: False for f in dataclasses.fields(DtcOptions) if f.type == "bool"}
-    )
+    bare = _bare_options()
     generator = _generator(_game(), [_flight(dtc_options=bare)])
     generator.generate()
     assert generator.cartridges == []
@@ -1375,3 +1401,24 @@ def test_viper_boxes_a_sead_point_and_skips_a_strike() -> None:
     flight.flight_type = FlightType.STRIKE
     notes = {p["note"] for p in _viper_geo(flight, mission_data, game)}
     assert "SEAD" not in notes and "CAS" not in notes
+
+
+def test_every_section_is_an_option_and_every_option_has_a_jet() -> None:
+    options = {f.name for f in dataclasses.fields(DtcOptions) if f.type == "bool"}
+    assert set(CARTRIDGE_SECTIONS) == set(CARTRIDGE_BUILDERS)
+    assert set().union(*CARTRIDGE_SECTIONS.values()) == options
+
+
+def test_a_cartridge_needs_a_section_its_own_jet_can_carry() -> None:
+    """Channel names alone would leave the Viper an empty cartridge."""
+    options = _bare_options()
+    options.comms = True
+    generator = _generator(_game(), [_flight(dcs_id="F-16C_50", dtc_options=options)])
+    generator.generate()
+    assert generator.cartridges == []
+
+
+def test_options_from_an_older_save_get_the_missing_defaults() -> None:
+    options = DtcOptions.__new__(DtcOptions)
+    options.__setstate__({"comms": False})
+    assert options == DtcOptions(comms=False)

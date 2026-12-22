@@ -2,6 +2,7 @@
 
 ## Features/Improvements
 * **[Mission Generator]** Native DTC data cartridges for the F/A-18C and F-16C. Every blue client flight gets one: named radio presets, recovery TACAN/ICLS/ACLS, a TACAN station list and the attack lane (F/A-18C), recovery fields and a CAS/SEAD working-area box (F-16C), and on both jets the front line, tanker boxes and enemy SAM rings. Steerpoints still come from the mission. Campaign setting `DTC data cartridges`: Off, Pilot loads it, Load at spawn, or Match the start (default).
+* **[UX]** The Edit Flight dialog has a DTC tab for F/A-18C and F-16C flights: how that flight's cartridge is loaded, and a tick box for each kind of content.
 * **[Campaigns]** A campaign air-defense group named with the prefix `FIXED` (e.g. `FIXED SA-2 Damascus`) generates exactly as drawn: every unit at its own position and heading, instead of a stock layout at the group's first unit. Support units the owning faction cannot field are left out, and a faction with a different SAM puts its own radars and launchers on the drawn spots.
 * **[UX]** Add the ability to buy and sell aircraft for OPFOR squadrons through the air wing and squadron dialogs when the "Enable OPFOR Buy/Sell actions" cheat is enabled. Transactions use OPFOR's budget, making it easier for users who want to create missions for the OPFOR side.
 * **[Modding]** Added support for the CurrentHill Iran Military Assets pack: the Shahed-136 launcher, two IRGCN fast-attack craft, and a new `[CH] Iran 2020` faction, behind a New Game mods checkbox. (#886)

@@ -20,8 +20,16 @@ from typing import TYPE_CHECKING, Callable, Optional
 from dcs.mission import Mission
 
 from game.missiongenerator.dtc.cartridge import DtcCartridge
-from game.missiongenerator.dtc.hornet import HORNET_UNIT_TYPE, build_hornet_cartridge
-from game.missiongenerator.dtc.viper import VIPER_UNIT_TYPE, build_viper_cartridge
+from game.missiongenerator.dtc.hornet import (
+    HORNET_SECTIONS,
+    HORNET_UNIT_TYPE,
+    build_hornet_cartridge,
+)
+from game.missiongenerator.dtc.viper import (
+    VIPER_SECTIONS,
+    VIPER_UNIT_TYPE,
+    build_viper_cartridge,
+)
 
 if TYPE_CHECKING:
     from game import Game
@@ -43,6 +51,12 @@ CartridgeBuilder = Callable[..., Optional[DtcCartridge]]
 CARTRIDGE_BUILDERS: dict[str, CartridgeBuilder] = {
     HORNET_UNIT_TYPE: build_hornet_cartridge,
     VIPER_UNIT_TYPE: build_viper_cartridge,
+}
+
+#: DCS unit type id -> the sections its cartridge can carry (option -> label).
+CARTRIDGE_SECTIONS: dict[str, dict[str, str]] = {
+    HORNET_UNIT_TYPE: HORNET_SECTIONS,
+    VIPER_UNIT_TYPE: VIPER_SECTIONS,
 }
 
 
@@ -72,7 +86,8 @@ class DtcGenerator:
         clients = flight.client_units
         if not clients:
             return
-        builder = CARTRIDGE_BUILDERS.get(flight.aircraft_type.dcs_unit_type.id)
+        dcs_id = flight.aircraft_type.dcs_unit_type.id
+        builder = CARTRIDGE_BUILDERS.get(dcs_id)
         if builder is None:
             return
         # A per-flight choice wins over the campaign setting; an
@@ -81,7 +96,7 @@ class DtcGenerator:
         loading = self.game.settings.dtc_cartridge_loading
         if not options.resolve_enabled(loading):
             return
-        if not options.any_content:
+        if not any(getattr(options, name) for name in CARTRIDGE_SECTIONS[dcs_id]):
             return
         name = self._unique_name(flight, used_names)
         cartridge = builder(flight, self.mission_data, self.game, name)

@@ -40,6 +40,14 @@ if TYPE_CHECKING:
 
 VIPER_UNIT_TYPE = "F-16C_50"
 
+#: The ``DtcOptions`` sections this cartridge can carry, as the DTC tab names them.
+VIPER_SECTIONS = {
+    "destinations": "Recovery fields as destinations",
+    "flot_and_zones": "Front line and CAS/SEAD working area",
+    "friendly_orbits": "Tanker boxes",
+    "threat_rings": "Enemy SAM rings",
+}
+
 MAX_GEO_LINE_SETS = 4
 #: GEO_LINES owns steerpoints 31-55: ``GEO_LINES.lua`` refuses a 26th point,
 #: which would land in the pre-planned-threat partition at 56. The 25 are shared
