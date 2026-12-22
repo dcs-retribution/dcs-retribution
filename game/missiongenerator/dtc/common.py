@@ -87,16 +87,13 @@ def mission_waypoint_number(
     """The number the jet gives a flight-plan waypoint, or None if it has none.
 
     The jet numbers the mission's route, spawn point first as 0. A flight that
-    spawns in the air has lost the waypoints behind it, so the flight plan's own
-    index can be too high.
+    spawns in the air has lost the waypoints behind it, so count from the end.
+    Matching by position is not enough: a target can sit on the bullseye.
     """
-    for waypoint in flight.waypoints:
-        if waypoint.waypoint_type != waypoint_type:
-            continue
-        target = (waypoint.position.x, waypoint.position.y)
-        for number, point in enumerate(flight.route):
-            if number and (point.position.x, point.position.y) == target:
-                return number
+    for index, waypoint in enumerate(flight.waypoints):
+        if waypoint.waypoint_type == waypoint_type:
+            number = index + len(flight.route) - len(flight.waypoints)
+            return number if number > 0 else None
     return None
 
 

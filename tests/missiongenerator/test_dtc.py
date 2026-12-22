@@ -419,6 +419,12 @@ def test_waypoint_numbers_follow_the_mission_route() -> None:
     flight.route = [spawn, *_mission_route(flight.waypoints[2:])]
     assert mission_waypoint_number(flight, landing) == 1
     assert mission_waypoint_number(flight, FlightWaypointType.BULLSEYE) is None
+    # A target on the bullseye does not take the bullseye's number.
+    flight.waypoints.append(
+        _waypoint("BULLSEYE", FlightWaypointType.BULLSEYE, 60000, 80000, 0, None)
+    )
+    flight.route = _mission_route(flight.waypoints)
+    assert mission_waypoint_number(flight, FlightWaypointType.BULLSEYE) == 3
 
 
 def test_hornet_land_start_tunes_the_departure_fields_tacan() -> None:
