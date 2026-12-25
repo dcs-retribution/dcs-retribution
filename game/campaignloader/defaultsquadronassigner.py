@@ -60,30 +60,30 @@ class DefaultSquadronAssigner:
                 )
                 self.air_wing.add_squadron(squadron)
 
-                squadron_def = self.override_squadron_defaults(
-                    self.find_squadron_for(squadron_config, control_point),
-                    squadron_config,
-                )
+                # squadron_def = self.override_squadron_defaults(
+                #     self.find_squadron_for(squadron_config, control_point),
+                #     squadron_config,
+                # )
 
-                if squadron_def is None:
-                    logging.info(
-                        f"{self.coalition.faction.name} has no aircraft compatible "
-                        f"with {squadron_config.primary} at {control_point}"
-                    )
-                    continue
+                # if squadron_def is None:
+                #     logging.info(
+                #         f"{self.coalition.faction.name} has no aircraft compatible "
+                #         f"with {squadron_config.primary} at {control_point}"
+                #     )
+                #     continue
 
-                squadron = Squadron.create_from(
-                    squadron_def,
-                    squadron_config.primary,
-                    squadron_config.max_size,
-                    control_point,
-                    self.coalition,
-                    self.game,
-                )
-                squadron.set_auto_assignable_mission_types(
-                    squadron_config.auto_assignable
-                )
-                self.air_wing.add_squadron(squadron)
+                # squadron = Squadron.create_from(
+                #     squadron_def,
+                #     squadron_config.primary,
+                #     squadron_config.max_size,
+                #     control_point,
+                #     self.coalition,
+                #     self.game,
+                # )
+                # squadron.set_auto_assignable_mission_types(
+                #     squadron_config.auto_assignable
+                # )
+                # self.air_wing.add_squadron(squadron)
 
     def find_squadron_for(
         self, config: SquadronConfig, control_point: ControlPoint
