@@ -25,7 +25,6 @@ class DefaultSquadronAssigner:
         self.coalition = coalition
         self.air_wing = coalition.air_wing
 
-
     def assign(self) -> None:
         for control_point in self.game.theater.control_points_for(
             self.coalition.player
