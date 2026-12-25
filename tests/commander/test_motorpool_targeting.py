@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 from unittest.mock import MagicMock
 
+import pytest
 from dcs.mapping import Point
 from dcs.terrain import Terrain
 from dcs.vehicles import Armor
@@ -111,6 +112,68 @@ def test_motorpool_targets_sorted_nearest_first() -> None:
     assert targets == [near_tgo, far_tgo]
 
 
+def test_motorpool_targeting_matches_shared_projection_across_tgos() -> None:
+    gut = _gut()
+    primary, cp = _motorpool_cp({gut: 1}, friendly=False)
+    secondary = MotorpoolGroundObject(
+        "CP Motorpool 1",
+        PresetLocation(
+            "secondary",
+            Point(100.0, 0.0, MagicMock(spec=Terrain)),
+            Heading.from_degrees(0.0),
+        ),
+        cp,
+        GroupTask.MOTORPOOL,
+    )
+    secondary.distance_to = MagicMock(return_value=100.0)  # type: ignore[method-assign]
+    cp.__dict__["ground_objects"] = [primary, secondary]
+    game = _game([cp, _friendly_cp()], cap=10)
+    cp.coalition.game = cast("Game", game)
+
+    targets = list(ObjectiveFinder(cast("Game", game), Player.BLUE).motorpool_targets())
+
+    assert targets == [primary]
+    assert PlanMotorpoolAttack(secondary, FlightType.BAI)._rendered_unit_count() == 0
+
+
+def test_motorpool_targeting_projects_once_per_control_point(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    gut = _gut()
+    primary, cp = _motorpool_cp({gut: 1}, friendly=False)
+    secondary = MotorpoolGroundObject(
+        "CP Motorpool 1",
+        PresetLocation(
+            "secondary",
+            Point(100.0, 0.0, MagicMock(spec=Terrain)),
+            Heading.from_degrees(0.0),
+        ),
+        cp,
+        GroupTask.MOTORPOOL,
+    )
+    secondary.distance_to = MagicMock(return_value=100.0)  # type: ignore[method-assign]
+    cp.__dict__["ground_objects"] = [primary, secondary]
+    game = _game([cp, _friendly_cp()], cap=10)
+
+    import game.missiongenerator.motorpoolpopulator as populator
+
+    calls: list[list[MotorpoolGroundObject]] = []
+
+    def project_once(
+        motorpools: list[MotorpoolGroundObject], cap: int
+    ) -> dict[object, int]:
+        calls.append(motorpools)
+        return {motorpool.id: 1 for motorpool in motorpools}
+
+    monkeypatch.setattr(populator, "projected_motorpool_counts", project_once)
+    cp.coalition.game = cast("Game", game)
+
+    assert list(
+        ObjectiveFinder(cast("Game", game), Player.BLUE).motorpool_targets()
+    ) == [primary, secondary]
+    assert calls == [[primary, secondary]]
+
+
 # --- PlanMotorpoolAttack ------------------------------------------------------
 
 
@@ -149,16 +212,16 @@ def test_motorpool_strike_proposes_strike_plus_escorts() -> None:
 def test_motorpool_attack_effect_removes_target() -> None:
     tgo = _motorpool_target(4)
     other = _motorpool_target(4)
-    state = SimpleNamespace(motorpool_targets=[tgo, other])
+    state = SimpleNamespace(motorpool_targets={tgo: 4, other: 4})
     task = PlanMotorpoolAttack(tgo, FlightType.BAI)
     task.package = None  # super().apply_effects is a no-op with no package
     task.apply_effects(state)  # type: ignore[arg-type]
-    assert state.motorpool_targets == [other]
+    assert state.motorpool_targets == {other: 4}
 
 
 def test_motorpool_attack_precondition_fails_when_not_listed() -> None:
     tgo = _motorpool_target(4)
-    state = SimpleNamespace(motorpool_targets=[])
+    state = SimpleNamespace(motorpool_targets={})
     task = PlanMotorpoolAttack(tgo, FlightType.BAI)
     # Target absent: short-circuits before the heavy fulfillment path.
     assert task.preconditions_met(state) is False  # type: ignore[arg-type]
@@ -166,7 +229,7 @@ def test_motorpool_attack_precondition_fails_when_not_listed() -> None:
 
 def test_motorpool_attack_precondition_fails_when_reserve_is_empty() -> None:
     tgo = _motorpool_target(0)
-    state = SimpleNamespace(motorpool_targets=[tgo])
+    state = SimpleNamespace(motorpool_targets={tgo: 0})
     task = PlanMotorpoolAttack(tgo, FlightType.BAI)
     assert task.preconditions_met(state) is False  # type: ignore[arg-type]
 
@@ -176,7 +239,7 @@ def test_motorpool_attack_precondition_fails_when_reserve_is_empty() -> None:
 
 def test_attack_motorpools_yields_bai_then_strike_per_motorpool() -> None:
     tgo = _motorpool_target(4)
-    state = SimpleNamespace(motorpool_targets=[tgo])
+    state = SimpleNamespace(motorpool_targets={tgo: 4})
     methods = list(AttackMotorpools().each_valid_method(state))  # type: ignore[arg-type]
     assert len(methods) == 2
     bai = methods[0][0]
