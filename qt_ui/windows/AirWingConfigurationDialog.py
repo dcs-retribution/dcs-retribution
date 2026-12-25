@@ -560,12 +560,18 @@ class AircraftSquadronsPanel(QStackedLayout):
         self.parking_tracker = parking_tracker
         self.squadrons_pages: dict[AircraftType, AircraftSquadronsPage] = {}
         self.aircraft_present = aircraft_present
-        for aircraft, squadrons in self.air_wing.squadrons.items():
+        for aircraft, squadrons in self.sorted_squadrons():
             self.new_page_for_type(aircraft, squadrons)
 
     @property
     def air_wing(self) -> AirWing:
         return self.coalition.air_wing
+
+    def sorted_squadrons(self):
+        return sorted(
+            self.air_wing.squadrons.items(),
+            key=lambda item: item[0].display_name.casefold(),
+        )
 
     def remove_page_for_type(self, aircraft_type: AircraftType):
         page = self.squadrons_pages[aircraft_type]
@@ -590,7 +596,6 @@ class AircraftSquadronsPanel(QStackedLayout):
         self.squadrons_pages[aircraft_type] = page
 
     def add_squadron_to_panel(self, squadron: Squadron):
-        # Find existing page or add new one
         if squadron.aircraft in self.squadrons_pages:
             page = self.squadrons_pages[squadron.aircraft]
             page.add_squadron_to_page(squadron)
@@ -607,9 +612,12 @@ class AircraftSquadronsPanel(QStackedLayout):
     def revert(self) -> None:
         for _, page in self.squadrons_pages.items():
             self.removeWidget(page)
-        self.squadrons_pages: dict[AircraftType, AircraftSquadronsPage] = {}
-        for aircraft, squadrons in self.air_wing.squadrons.items():
+
+        self.squadrons_pages = {}
+
+        for aircraft, squadrons in self.sorted_squadrons():
             self.new_page_for_type(aircraft, squadrons)
+
         self.update()
 
 
