@@ -907,6 +907,13 @@ class AirWingConfigurationDialog(QDialog):
             for squadron in s:
                 c.air_wing.unclaim_squadron_def(squadron)
         c.air_wing.squadrons = defaultdict(list)
+        # Sort saved airwing entries alphabetically by aircraft type.
+        for squadrons in airwing.values():
+            if isinstance(squadrons, list):
+                squadrons.sort(
+                    key=lambda squadron: squadron.get("aircraft_type", "").casefold()
+                )
+
         config = CampaignAirWingConfig.from_campaign_data(airwing, c.game.theater)
         c.configure_default_air_wing(config)
         w.revert()
