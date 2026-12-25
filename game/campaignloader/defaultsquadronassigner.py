@@ -29,7 +29,12 @@ class DefaultSquadronAssigner:
         for control_point in self.game.theater.control_points_for(
             self.coalition.player
         ):
-            for squadron_config in self.config.by_location[control_point]:
+            squadron_configs = sorted(
+                self.config.by_location[control_point],
+                key=lambda config: (config.aircraft_type or "").casefold(),
+            )
+
+            for squadron_config in squadron_configs:
                 squadron_def = self.override_squadron_defaults(
                     self.find_squadron_for(squadron_config, control_point),
                     squadron_config,
@@ -54,6 +59,32 @@ class DefaultSquadronAssigner:
                     squadron_config.auto_assignable
                 )
                 self.air_wing.add_squadron(squadron)
+
+                # If you save and load , save and load airwing, it make its double size, commenting this out seems to fix it
+                # squadron_def = self.override_squadron_defaults(
+                #     self.find_squadron_for(squadron_config, control_point),
+                #     squadron_config,
+                # )
+
+                # if squadron_def is None:
+                #     logging.info(
+                #         f"{self.coalition.faction.name} has no aircraft compatible "
+                #         f"with {squadron_config.primary} at {control_point}"
+                #     )
+                #     continue
+
+                # squadron = Squadron.create_from(
+                #     squadron_def,
+                #     squadron_config.primary,
+                #     squadron_config.max_size,
+                #     control_point,
+                #     self.coalition,
+                #     self.game,
+                # )
+                # squadron.set_auto_assignable_mission_types(
+                #     squadron_config.auto_assignable
+                # )
+                # self.air_wing.add_squadron(squadron)
 
     def find_squadron_for(
         self, config: SquadronConfig, control_point: ControlPoint

@@ -560,12 +560,18 @@ class AircraftSquadronsPanel(QStackedLayout):
         self.parking_tracker = parking_tracker
         self.squadrons_pages: dict[AircraftType, AircraftSquadronsPage] = {}
         self.aircraft_present = aircraft_present
-        for aircraft, squadrons in self.air_wing.squadrons.items():
+        for aircraft, squadrons in self.sorted_squadrons():
             self.new_page_for_type(aircraft, squadrons)
 
     @property
     def air_wing(self) -> AirWing:
         return self.coalition.air_wing
+
+    def sorted_squadrons(self):
+        return sorted(
+            self.air_wing.squadrons.items(),
+            key=lambda item: item[0].display_name.casefold(),
+        )
 
     def remove_page_for_type(self, aircraft_type: AircraftType):
         page = self.squadrons_pages[aircraft_type]
@@ -590,7 +596,6 @@ class AircraftSquadronsPanel(QStackedLayout):
         self.squadrons_pages[aircraft_type] = page
 
     def add_squadron_to_panel(self, squadron: Squadron):
-        # Find existing page or add new one
         if squadron.aircraft in self.squadrons_pages:
             page = self.squadrons_pages[squadron.aircraft]
             page.add_squadron_to_page(squadron)
@@ -607,9 +612,12 @@ class AircraftSquadronsPanel(QStackedLayout):
     def revert(self) -> None:
         for _, page in self.squadrons_pages.items():
             self.removeWidget(page)
-        self.squadrons_pages: dict[AircraftType, AircraftSquadronsPage] = {}
-        for aircraft, squadrons in self.air_wing.squadrons.items():
+
+        self.squadrons_pages = {}
+
+        for aircraft, squadrons in self.sorted_squadrons():
             self.new_page_for_type(aircraft, squadrons)
+
         self.update()
 
 
@@ -629,7 +637,11 @@ class AircraftTypeList(QListView):
             self.item_model.index(0, 0), QItemSelectionModel.SelectionFlag.Select
         )
         self.selectionModel().selectionChanged.connect(self.on_selection_changed)
-        for aircraft in air_wing.squadrons:
+
+        for aircraft in sorted(
+            air_wing.squadrons.keys(),
+            key=lambda aircraft: aircraft.display_name.casefold(),
+        ):
             self.add_aircraft_type(aircraft)
 
     def remove_aircraft_type(self, aircraft: AircraftType):
@@ -666,7 +678,10 @@ class AircraftTypeList(QListView):
 
     def revert(self) -> None:
         self.item_model.clear()
-        for aircraft in self.air_wing.squadrons:
+        for aircraft in sorted(
+            self.air_wing.squadrons.keys(),
+            key=lambda aircraft: aircraft.display_name.casefold(),
+        ):
             self.add_aircraft_type(aircraft)
 
 
@@ -847,7 +862,10 @@ class AirWingConfigurationDialog(QDialog):
         w = self.tab_widget.currentWidget()
         assert isinstance(w, AirWingConfigurationTab)
         squadrons = {}
-        for ac, sqs in w.coalition.air_wing.squadrons.items():
+        for ac, sqs in sorted(
+            w.coalition.air_wing.squadrons.items(),
+            key=lambda item: item[0].display_name.casefold(),
+        ):
             for s in sqs:
                 cp = s.location.at
                 if isinstance(cp, Point):
@@ -907,6 +925,13 @@ class AirWingConfigurationDialog(QDialog):
             for squadron in s:
                 c.air_wing.unclaim_squadron_def(squadron)
         c.air_wing.squadrons = defaultdict(list)
+        # Sort saved airwing entries alphabetically by aircraft type.
+        for squadrons in airwing.values():
+            if isinstance(squadrons, list):
+                squadrons.sort(
+                    key=lambda squadron: squadron.get("aircraft_type", "").casefold()
+                )
+
         config = CampaignAirWingConfig.from_campaign_data(airwing, c.game.theater)
         c.configure_default_air_wing(config)
         w.revert()
