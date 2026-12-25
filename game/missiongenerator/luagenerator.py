@@ -19,7 +19,12 @@ from game.missiongenerator.aircraft.waypoints.csarpickup import (
     HOVER_DURATION_SECONDS,
 )
 from game.missiongenerator.csargenerator import EMBARK_ZONE_RADIUS
+from game.missiongenerator.csarbeacon import (
+    alloc_survivor_beacon_frequency,
+    survivor_beacon_frequency_hertz,
+)
 from game.plugins import LuaPluginManager
+from game.radio.radios import RadioRegistry
 from game.theater import TheaterGroundObject
 from game.theater.iadsnetwork.iadsrole import IadsRole
 from game.utils import escape_string_for_lua
@@ -35,10 +40,12 @@ class LuaGenerator:
         game: Game,
         mission: Mission,
         mission_data: MissionData,
+        radio_registry: RadioRegistry,
     ) -> None:
         self.game = game
         self.mission = mission
         self.mission_data = mission_data
+        self.radio_registry = radio_registry
         self.plugin_scripts: list[str] = []
 
     def generate(self) -> None:
@@ -367,6 +374,18 @@ class LuaGenerator:
                 if pilot_group is None:
                     # CsarGenerator skipped it (CSAR disabled for this side).
                     continue
+                # One clear ADF channel per survivor, >10 kHz from every terrain
+                # beacon and already-reserved mission frequency. Chosen at
+                # generation time so preplaced survivors have plannable
+                # assignments; the reservation also blocks later flights and any
+                # dynamically spawned survivor from landing nearby. None means
+                # the band is exhausted: OpsCSAR.lua emits no beacon and the
+                # survivor stays recoverable without an advertised frequency.
+                beacon = alloc_survivor_beacon_frequency(
+                    self.game, self.radio_registry.allocated_channels
+                )
+                if beacon is not None:
+                    self.radio_registry.reserve(beacon)
                 item = downed_object.add_item()
                 item.add_key_value("id", str(downed.id))
                 item.add_key_value("x", str(downed.position.x))
@@ -388,6 +407,11 @@ class LuaGenerator:
                     "hoverExtraction",
                     "true" if downed.needs_hover_extraction(settings) else "false",
                 )
+                # The clear ADF channel chosen above, in Hz. 0 means no clear
+                # channel: no beacon is emitted and no frequency is advertised.
+                item.add_key_value(
+                    "beaconHertz", str(survivor_beacon_frequency_hertz(beacon))
+                )
 
         rescue_types = csar_object.get_or_create_item("rescueTypes")
         seen: set[str] = set()
@@ -398,6 +422,33 @@ class LuaGenerator:
             type_item = rescue_types.add_item()
             type_item.add_key_value("dcs_id", aircraft.dcs_id)
             type_item.add_key_value("capacity", str(max(1, aircraft.cabin_size)))
+
+        # The groups that carry client slots, by DCS group name. DCS gives the
+        # scripting engine no way to tell an unoccupied client slot from an AI
+        # aircraft, but an empty client is an abandoned airframe -- the one a
+        # pilot just walked out of, and any other empty slot on the flight --
+        # not a rescue helicopter sent for the survivor. OpsCSAR.lua uses this
+        # list to keep them out of the AI rescue paths; a crewed client flight
+        # is Ops.CSAR's to handle either way.
+        client_flights = csar_object.get_or_create_item("clientFlights")
+        for flight in self.mission_data.flights:
+            if not flight.client_units:
+                continue
+            item = client_flights.add_item()
+            item.add_key_value("groupName", flight.group_name)
+
+        # Readable pilot identity for the AI aircraft, by DCS unit name. A
+        # Retribution unit name identifies the package target rather than the
+        # crew and the scripting engine has no other name for an AI pilot, so
+        # without this the mayday and SAR calls would announce the raw unit
+        # name. Human pilots are not listed: DCS reports a player's own name,
+        # and Ops.CSAR already uses it.
+        ai_pilots = csar_object.get_or_create_item("aiPilots")
+        for flight in self.mission_data.flights:
+            for unit_name, pilot_name in flight.ai_pilot_names.items():
+                item = ai_pilots.add_item()
+                item.add_key_value("unitName", unit_name)
+                item.add_key_value("pilot", pilot_name)
 
     def inject_lua_trigger(self, contents: str, comment: str) -> None:
         trigger = TriggerStart(comment=comment)

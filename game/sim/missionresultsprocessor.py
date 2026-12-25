@@ -9,6 +9,7 @@ from game.ato.flighttype import FlightType
 from game.debriefing import Debriefing
 from game.ground_forces.combat_stance import CombatStance
 from game.profiling import logged_duration
+from game.squadrons import Pilot
 from game.squadrons.csarservice import CsarService
 from game.squadrons.downedpilot import DownedPilot
 from game.theater import ControlPoint
@@ -16,6 +17,8 @@ from .gameupdateevents import GameUpdateEvents
 from ..ato.airtaaskingorder import AirTaskingOrder
 
 if TYPE_CHECKING:
+    from game.ato.flight import Flight
+
     from ..game import Game
 
 
@@ -34,11 +37,13 @@ class MissionResultsProcessor:
             # don't show up again.
             self.game.pilots_captured_this_turn.clear()
             # Resolve rescues before processing losses so a pilot rescued this
-            # mission is not also reprocessed as a fresh loss.
+            # mission is not also reprocessed as a fresh loss. Delivered
+            # same-turn ejectees are passed to the loss handler, which skips
+            # their pilot fate but still counts the airframe.
             with logged_duration("commit_csar_results"):
-                self.commit_csar_results(debriefing)
+                delivered = self.commit_csar_results(debriefing)
             with logged_duration("commit_air_losses"):
-                self.commit_air_losses(debriefing)
+                self.commit_air_losses(debriefing, delivered)
             with logged_duration("commit_pilot_experience"):
                 self.commit_pilot_experience()
             with logged_duration("commit_front_line_losses"):
@@ -67,7 +72,7 @@ class MissionResultsProcessor:
             with logged_duration("record_carcasses"):
                 self.record_carcasses(debriefing)
 
-    def commit_csar_results(self, debriefing: Debriefing) -> None:
+    def commit_csar_results(self, debriefing: Debriefing) -> set[int]:
         """Returns rescued downed pilots to recovery (hybrid resolution).
 
         Ops.CSAR pickups reported in state.json are authoritative for any flight
@@ -79,7 +84,12 @@ class MissionResultsProcessor:
         Crediting a flown flight the mission did not confirm would also make the
         debrief disagree with the in-progress screen, which is rendered before
         this runs and so can never see a fallback rescue.
+
+        Returns the set of same-turn ejectee pilot identities (``id(pilot)``)
+        whom the mission delivered home, for the loss handler to skip (pilot
+        fate only).
         """
+        delivered = self._resolve_delivered_same_turn_ejectees(debriefing)
         csar = CsarService(self.game)
         rescued: set[DownedPilot] = set()
 
@@ -132,11 +142,98 @@ class MissionResultsProcessor:
             # and the debriefing windows read this to report the recovery.
             debriefing.record_rescue(downed)
             csar.rescue(downed)
+        return delivered
 
-    def commit_air_losses(self, debriefing: Debriefing) -> None:
+    def _resolve_delivered_same_turn_ejectees(self, debriefing: Debriefing) -> set[int]:
+        """Returns the pilots whom the mission delivered home.
+
+        Ops.CSAR can rescue people who ejected mid-mission: OpsCSAR.lua exports
+        ``csar_rescued_details`` naming the aircraft each delivered survivor came
+        from. Without this, the loss processor would also run for that aircraft
+        and place the pilot on the map as a brand-new downed pilot -- asking the
+        player to rescue someone they already brought home.
+
+        The pilot-fate half of the loss handler skips these pilots (see
+        :meth:`_process_lost_pilot`); airframe accounting does not. The confirmed
+        delivery identity is authoritative -- not the pilot's status, since a
+        zero-turn recovery returns them to Active immediately.
+
+        Keyed by ``id(pilot)`` (the same identity the ejection positions use),
+        because Pilot is an unhashable dataclass.
+
+        A detail is trusted only when the state also reports that UUID rescued
+        AND records an ejection for that aircraft. A detail alone cannot bench a
+        pilot whose aircraft returned safely.
+
+        Each confirmed delivery enters recovery with the configured player/AI
+        turn count before their identity is returned, so the pilot misses the
+        turns a delivered survivor should miss.
+        """
+        rescued_ids = {
+            uuid_str.lower() for uuid_str in debriefing.state_data.rescued_pilot_ids
+        }
+        ejected_units = debriefing.state_data.ejected_unit_names
+        delivered: set[int] = set()
+        csar = CsarService(self.game)
+        for _uuid_str, ejectee_unit in debriefing.state_data.rescued_ejectees.items():
+            # Two shapes of confirmation. A UUID key is a preplaced pilot and
+            # must also appear in csar_rescued. A non-UUID key is a dynamic
+            # survivor group name, which OpsCSAR exports only at the actual
+            # delivery transition -- the detail is itself the confirmation.
+            try:
+                UUID(_uuid_str)
+                is_preplaced = True
+            except ValueError:
+                is_preplaced = False
+            if is_preplaced and _uuid_str.lower() not in rescued_ids:
+                logging.warning(
+                    "Rescue detail for %s names %s, but that pilot was never "
+                    "reported rescued; ignoring the detail.",
+                    _uuid_str,
+                    ejectee_unit,
+                )
+                continue
+            if ejectee_unit not in ejected_units:
+                logging.warning(
+                    "Rescue detail for %s names %s, which did not eject this "
+                    "mission; ignoring the detail.",
+                    _uuid_str,
+                    ejectee_unit,
+                )
+                continue
+            entry = debriefing.unit_map.flight(ejectee_unit)
+            if entry is None or entry.pilot is None:
+                logging.warning(
+                    "Mission reported delivering a survivor from %s, which is "
+                    "not a crewed flight in this mission; not resolving their "
+                    "fate.",
+                    ejectee_unit,
+                )
+                continue
+            logging.info(
+                "%s was delivered home by CSAR this mission; their fate is "
+                "settled, and the aircraft itself is still lost.",
+                entry.pilot.name,
+            )
+            # An invulnerable player is untouched by losses either way: the
+            # loss handler would have left them Active, so delivering them
+            # must not bench them either.
+            if not (
+                entry.pilot.player and self.game.settings.invulnerable_player_pilots
+            ):
+                # was_player, so a delivered player gets the player recovery
+                # time.
+                entry.pilot.begin_recovery(csar._recovery_turns(entry.pilot.player))
+            delivered.add(id(entry.pilot))
+        return delivered
+
+    def commit_air_losses(
+        self, debriefing: Debriefing, delivered: set[int] | None = None
+    ) -> None:
+        delivered = delivered or set()
         csar = CsarService(self.game)
         for loss in debriefing.air_losses.losses:
-            self._process_lost_pilot(loss, debriefing, csar)
+            self._process_lost_pilot(loss, debriefing, csar, delivered)
             squadron = loss.flight.squadron
             aircraft = loss.flight.unit_type
             available = squadron.owned_aircraft
@@ -152,7 +249,11 @@ class MissionResultsProcessor:
             squadron.destroyed_aircraft += 1
 
     def _process_lost_pilot(
-        self, loss: Any, debriefing: Debriefing, csar: CsarService
+        self,
+        loss: Any,
+        debriefing: Debriefing,
+        csar: CsarService,
+        delivered: set[int] | None = None,
     ) -> None:
         """Decides the fate of a lost aircraft's pilot: safe, downed, or killed.
 
@@ -161,6 +262,13 @@ class MissionResultsProcessor:
         """
         pilot = loss.pilot
         if pilot is None:
+            return
+
+        # A pilot the mission already delivered home has had their fate settled:
+        # they are back with their squadron, and only the airframe is lost here.
+        # Checked by identity, not status, because a zero-turn recovery returns
+        # the pilot to Active at once.
+        if id(pilot) in (delivered or set()):
             return
 
         # Invulnerable player pilots survive untouched, exactly as before.

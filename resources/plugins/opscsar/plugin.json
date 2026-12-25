@@ -10,5 +10,8 @@
             "mnemonic": "opscsar"
         }
     ],
+    "otherResourceFiles": [
+        "beacon.ogg"
+    ],
     "configurationWorkOrders": []
 }

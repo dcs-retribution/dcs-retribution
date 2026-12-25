@@ -149,6 +149,14 @@ class StateData:
     #: UUID strings of downed pilots confirmed rescued in-mission by Ops.CSAR.
     rescued_pilot_ids: List[str]
 
+    #: Rescues of pilots who ejected this same mission, mapping the downed pilot
+    #: UUID to the aircraft unit name the person ejected from. Absent for
+    #: preplaced survivors and for older state files.
+    rescued_ejectees: Dict[str, str]
+
+    #: Unit names of recorded ejections, even those without a usable position.
+    ejected_unit_names: set[str] = field(default_factory=set)
+
     @classmethod
     def from_json(cls, data: Dict[str, Any], unit_map: UnitMap) -> StateData:
         def clean_unit_list(unit_list: List[Any]) -> List[str]:
@@ -182,12 +190,36 @@ class StateData:
                 killed_ground_units.append(unit)
 
         ejections: Dict[str, tuple[float, float]] = {}
+        # Unit names of recorded ejections, kept even when the exporter could
+        # not read a position for the event: delivery attribution is matched
+        # by name, and a confirmed delivery must not be discarded because the
+        # aircraft's coordinates were unavailable at the moment it ejected.
+        ejected_unit_names: set[str] = set()
         for event in data.get("ejection_events", []):
             try:
                 unit = str(event["unit"])
-                ejections[unit] = (float(event["x"]), float(event["z"]))
+                ejected_unit_names.add(unit)
             except (KeyError, TypeError, ValueError):
                 logging.warning("Ignoring malformed ejection event: %s", event)
+                continue
+            try:
+                ejections[unit] = (float(event["x"]), float(event["z"]))
+            except (KeyError, TypeError, ValueError):
+                logging.warning(
+                    "Ejection of %s has no usable position; rescue attribution "
+                    "still works, but no downed pilot can be placed from it.",
+                    unit,
+                )
+
+        rescued_ejectees: Dict[str, str] = {}
+        for detail in data.get("csar_rescued_details", []):
+            try:
+                uuid = str(detail["uuid"])
+                ejectee = str(detail["ejectee"])
+            except (KeyError, TypeError, ValueError):
+                logging.warning("Ignoring malformed rescue detail: %s", detail)
+                continue
+            rescued_ejectees[uuid] = ejectee
 
         return cls(
             mission_ended=data.get("mission_ended", False),
@@ -196,7 +228,9 @@ class StateData:
             destroyed_statics=data.get("destroyed_objects_positions", []),
             base_capture_events=data.get("base_capture_events", []),
             ejections=ejections,
+            ejected_unit_names=ejected_unit_names,
             rescued_pilot_ids=[str(x) for x in data.get("csar_rescued", [])],
+            rescued_ejectees=rescued_ejectees,
         )
 
 
