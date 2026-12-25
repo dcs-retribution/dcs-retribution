@@ -629,7 +629,10 @@ class AircraftTypeList(QListView):
             self.item_model.index(0, 0), QItemSelectionModel.SelectionFlag.Select
         )
         self.selectionModel().selectionChanged.connect(self.on_selection_changed)
-        for aircraft in air_wing.squadrons:
+
+        for aircraft in sorted(
+            air_wing.squadrons, key=lambda aircraft: aircraft.display_name.casefold()
+        ):
             self.add_aircraft_type(aircraft)
 
     def remove_aircraft_type(self, aircraft: AircraftType):
@@ -666,7 +669,10 @@ class AircraftTypeList(QListView):
 
     def revert(self) -> None:
         self.item_model.clear()
-        for aircraft in self.air_wing.squadrons:
+        for aircraft in sorted(
+            self.air_wing.squadrons,
+            key=lambda aircraft: aircraft.display_name.casefold(),
+        ):
             self.add_aircraft_type(aircraft)
 
 
