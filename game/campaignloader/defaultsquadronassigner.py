@@ -60,6 +60,7 @@ class DefaultSquadronAssigner:
                 )
                 self.air_wing.add_squadron(squadron)
 
+                # If you save and load , save and load airwing, it make its double size, commenting this out seems to fix it
                 # squadron_def = self.override_squadron_defaults(
                 #     self.find_squadron_for(squadron_config, control_point),
                 #     squadron_config,
