@@ -140,6 +140,13 @@ class FlightGroupConfigurator:
         divert_position: Point | None = None
         if self.flight.divert is not None:
             divert_position = self.flight.divert.position
+        # The campaign pilot flying each AI slot, by DCS unit name. Human slots
+        # are excluded: the scripting engine reports a player's name by itself.
+        ai_pilot_names = {
+            unit.name: pilot.name
+            for unit, pilot in zip(self.group.units, self.flight.roster.iter_pilots())
+            if pilot is not None and not pilot.player
+        }
         bingo_estimator = BingoEstimator(
             self.flight.unit_type.fuel_consumption,
             self.flight.arrival.position,
@@ -169,6 +176,8 @@ class FlightGroupConfigurator:
             joker_fuel=bingo_estimator.estimate_joker(),
             custom_name=self.flight.custom_name,
             laser_codes=laser_codes,
+            group_name=str(self.group.name),
+            ai_pilot_names=ai_pilot_names,
         )
 
         self.register_escort_leash()

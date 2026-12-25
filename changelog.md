@@ -1,6 +1,7 @@
 # Retribution v1.6.0
 
 ## Features/Improvements
+* **[Mission Generator]** CSAR survivor ADF beacons are now assigned a clear channel — more than 10 kHz from any terrain beacon or in-use mission frequency — and are no longer picked from MOOSE's fixed pool. When no clear channel exists the survivor stays rescuable but no frequency is advertised, instead of emitting a beacon that conflicts with a nearby station. (#LAP-344)
 * **[Campaigns]** A campaign air-defense group named with the prefix `FIXED` (e.g. `FIXED SA-2 Damascus`) generates exactly as drawn: every unit at its own position and heading, instead of a stock layout at the group's first unit. Support units the owning faction cannot field are left out, and a faction with a different SAM puts its own radars and launchers on the drawn spots.
 * **[UX]** Add the ability to buy and sell aircraft for OPFOR squadrons through the air wing and squadron dialogs when the "Enable OPFOR Buy/Sell actions" cheat is enabled. Transactions use OPFOR's budget, making it easier for users who want to create missions for the OPFOR side.
 * **[Modding]** Added support for the CurrentHill Iran Military Assets pack: the Shahed-136 launcher, two IRGCN fast-attack craft, and a new `[CH] Iran 2020` faction, behind a New Game mods checkbox. (#886)
@@ -38,6 +39,15 @@
 * **[Campaign]** New campaign: Germany - Northern Shield 1988 (Cold War Germany map), by RetLab, built on Starfire's Crossing the Rubicon, SAM sites from Carsten's Cold War Germany Framework and S3ntry's Germany CW Template, drawn as FIXED sites
 
 ## Fixes
+* **[CSAR]** Mayday and SAR radio calls and the F10 active-rescue list now announce AI pilots by their campaign name instead of the raw package-target unit name, an aircraft type, or an id fragment: mission generation supplies each AI unit's pilot, human pilots keep their own identification, and pre-placed survivors' "requests SAR" call drops its id fragment.
+* **[CSAR]** Survivor messages now show who is down, not the package target: same-flight ejectees display their aircraft/slot instead of repeating the rescue target's name (e.g. no more several "Randy Campbell"s on one F10 menu).
+* **[CSAR]** The generated mission now packages a looping ADF beacon tone at `l10n/DEFAULT/beacon.ogg`, the path the beacon transmitter requests, for both pre-placed and mid-mission survivors.
+* **[CSAR]** The active-pilots report no longer shows the distance twice when your coordinate format is bearing/range; one range from your helicopter is shown, and distinct bullseye ranges are kept.
+* **[CSAR]** Walking out of a parked helicopter no longer places your survivor and beacon far from the aircraft (observed ~125 km away): a grounded aircraft's own position is used at the moment of the exit; airborne ejections are unchanged.
+* **[CSAR]** An abandoned client helicopter -- the parked aircraft a pilot just walked out of, and other empty client slots nearby -- is no longer credited with rescuing survivors who vanish from its embark zone, and no longer pops automatic signal smoke; genuine AI rescue flights and crewed aircraft are unaffected.
+* **[CSAR]** Pilots ejected and delivered home in the same mission are now returned to the squadron instead of being placed on the map as brand-new downed pilots, so the next turn no longer asks you to rescue people you already brought home.
+* **[CSAR]** Survivors who eject mid-mission are now visible on the F10 map and the MFD like pre-placed survivors; the spawn used to inherit the hidden pilot template's flags.
+* **[CSAR]** Mid-mission survivors now stand where their parachute touched down instead of at the ejection point kilometres away: the touchdown is attributed to the closest friendly ejection within a plausible parachute drift (5 km) and descent time (15 minutes), an opposing side's chute landing or an over-age descent no longer moves a friendly survivor, and water landings, ground exits and the aircraft's identity are preserved.
 * **[Mission Generation]** A payload with an empty pylon was thrown away whole and the aircraft was planned carrying nothing at all: the Tornado IDS strike fit leaves four stations free, so a Tornado sent on a strike flew with no bombs.
 * **[Campaign AI]** OPFOR's outstanding aircraft and ground unit orders were only refunded on a turn re-plan when the player's "Automate aircraft reinforcements" setting was on; they are now always refunded, as intended.
 * **[Modding]** The CurrentHill ZTQ-15 and PGL-625 had copied the names of the ZTZ-99A2 and the LD-3000 C-RAM, so a faction listing either could field the wrong vehicle. Both now use their own names.
