@@ -854,7 +854,10 @@ class AirWingConfigurationDialog(QDialog):
         w = self.tab_widget.currentWidget()
         assert isinstance(w, AirWingConfigurationTab)
         squadrons = {}
-        for ac, sqs in w.coalition.air_wing.squadrons.items():
+        for ac, sqs in sorted(
+            w.coalition.air_wing.squadrons.items(),
+            key=lambda item: item[0].display_name.casefold(),
+        ):
             for s in sqs:
                 cp = s.location.at
                 if isinstance(cp, Point):
