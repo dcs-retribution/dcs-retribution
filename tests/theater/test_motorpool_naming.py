@@ -7,6 +7,7 @@ import pytest
 from dcs.mapping import Point
 from dcs.terrain import Terrain
 
+from game.db.gamedb import GameDb
 from game.migrator import Migrator
 from game.naming import namegen
 from game.theater.presetlocation import PresetLocation
@@ -54,6 +55,7 @@ def test_migrator_backfills_motorpool_with_codename(
     game = SimpleNamespace(
         theater=SimpleNamespace(controlpoints=[cp]),
         settings=SimpleNamespace(motorpool_enabled=True),
+        db=GameDb(),
     )
     m = Migrator.__new__(Migrator)
     m.game = game  # type: ignore[assignment]
