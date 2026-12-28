@@ -1,6 +1,7 @@
 # Retribution v1.6.0
 
 ## Features/Improvements
+* **[Builds]** Nightly builds of the dev branch and betas are published on GitHub Releases, so they download without a GitHub account. The window title now shows the build channel, build number and commit, e.g. `v1.6.0-nightly (build 6191, 8885507b)`. Build numbers now count commits, so they jump from about 3400 to about 6200.
 * **[Ground Forces]** Enable OPFOR ground-unit transfers, buy/sell and front-line stance management behind the OPFOR cheat setting. A new "Automatically manage OPFOR front line stances" setting (on by default) decides whether the OPFOR AI keeps setting its own stances while the cheat is on.
 * **[Plugins]** Moose Airboss has a new "Airboss Recovery Tanker Takeoff Type" dropdown (Hot or In Flight) for the S-3B recovery tanker.
 * **[Campaigns]** A campaign air-defense group named with the prefix `FIXED` (e.g. `FIXED SA-2 Damascus`) generates exactly as drawn: every unit at its own position and heading, instead of a stock layout at the group's first unit. Support units the owning faction cannot field are left out, and a faction with a different SAM puts its own radars and launchers on the drawn spots.

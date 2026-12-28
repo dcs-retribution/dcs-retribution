@@ -23,5 +23,10 @@ env/
 /logs/
 /resources/logging.yaml
 /resources/plugins/pretense/pretense_output.lua
+# Build identity, written by CI (see game/version.py)
+/resources/buildnumber
+/resources/gitsha
+/resources/channel
+/resources/final
 
 *.psd

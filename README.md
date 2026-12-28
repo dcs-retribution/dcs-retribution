@@ -30,11 +30,10 @@ in a previous (save-compatibility breaking) build, your save file
 will have been migrated and thus no longer compatible with the previous build.
 Therefore, we recommend backing up your saves and perhaps organizing them by version/build number.
 
-In the past, we've relied very little on GitHub's "Releases" since our setup is rather based on
-preview builds which are made easily available through our Discord server, where a channel
-will trigger a message with a link to the latest preview build whenever we push a commit to the dev branch.
-However, we're planning to change this strategy and attempt to publish a new release whenever DCS releases a new
-version, unless it's a minor patch which doesn't require any changes on our end.
+Besides releases, there is a nightly build of the dev branch whenever it changed that day, and betas
+(release candidates) before each release. All of them download from GitHub Releases without a GitHub
+account. The version in the window title, for example `1.6.0-nightly (build 6191, 8885507b)`, tells us
+exactly which build you are on, so please include it in bug reports.
 
 Over the years we've extended the original DCS Liberation with a lot of features, 
 such as support for road-bases, neutral bases, weapon-settings, additional mission types, etc.
@@ -43,9 +42,11 @@ For a more complete overview of our features, check the
 
 ## Downloads
 
-Latest release is available here : https://github.com/dcs-retribution/dcs-retribution/releases
+* **Latest release:** https://github.com/dcs-retribution/dcs-retribution/releases/latest
+* **Nightly build** of the dev branch, the newest features but untested: https://github.com/dcs-retribution/dcs-retribution/releases/tag/nightly
+* **Betas** of the next release are the "Pre-release" entries on https://github.com/dcs-retribution/dcs-retribution/releases
 
-To download preview builds of the next version of DCS Retribution, see https://github.com/dcs-retribution/dcs-retribution/wiki/Betas.
+Back up your saves before trying a nightly or beta: a save opened in a newer build may not load in an older one.
 
 ## DCS bugs
 
