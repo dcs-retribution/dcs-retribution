@@ -91,6 +91,9 @@ class HashableCP:
     def __eq__(self, other: object) -> bool:
         return self is other
 
+    def is_friendly(self, to_player: Player) -> bool:
+        return self.captured == to_player
+
 
 def _cp(name: str, captured: Player = Player.BLUE) -> HashableCP:
     return HashableCP(name, captured)
@@ -604,7 +607,8 @@ def test_armor_recruitment_menu_uses_captured_faction_catalog(
     menu = QArmorRecruitmentMenu(cast(Any, cp), cast(Any, game_model))
 
     assert set(menu.purchase_groups) == {red_unit}
-    assert menu.purchase_groups[red_unit].sell_button.isHidden()
+    # OPFOR can sell reserve units while the buy/sell cheat is on.
+    assert not menu.purchase_groups[red_unit].sell_button.isHidden()
 
 
 # ---------------------------------------------------------------------------

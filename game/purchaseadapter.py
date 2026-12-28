@@ -171,10 +171,14 @@ class GroundUnitPurchaseAdapter(PurchaseAdapter[GroundUnitType]):
         if not self._authorized():
             raise TransactionError("Ground unit sales are not authorized")
         pending_before = self.pending_delivery_quantity(item)
+        reserve_before = self.current_quantity_of(item)
         try:
             super().sell(item, quantity)
         finally:
-            if self.pending_delivery_quantity(item) != pending_before:
+            if (
+                self.pending_delivery_quantity(item) != pending_before
+                or self.current_quantity_of(item) != reserve_before
+            ):
                 self._publish_motorpool_update()
 
     def _publish_motorpool_update(self) -> None:
@@ -203,7 +207,12 @@ class GroundUnitPurchaseAdapter(PurchaseAdapter[GroundUnitType]):
         )
 
     def can_sell(self, item: GroundUnitType) -> bool:
-        return False
+        # Only OPFOR, through the buy/sell cheat, can sell reserve units.
+        return (
+            self.control_point.captured.is_red
+            and self._authorized()
+            and self.current_quantity_of(item) > 0
+        )
 
     def can_sell_or_cancel(self, item: GroundUnitType) -> bool:
         return self._authorized() and super().can_sell_or_cancel(item)
@@ -219,7 +228,9 @@ class GroundUnitPurchaseAdapter(PurchaseAdapter[GroundUnitType]):
         self.control_point.ground_unit_orders.sell({item: 1})
 
     def do_sale(self, item: GroundUnitType) -> None:
-        raise TransactionError("Sale of ground units not allowed")
+        if not self.can_sell(item):
+            raise TransactionError("Sale of ground units not allowed")
+        self.control_point.base.commit_losses({item: 1})
 
     def do_cancel_sale(self, item: GroundUnitType) -> None:
         raise TransactionError("Sale of ground units not allowed")

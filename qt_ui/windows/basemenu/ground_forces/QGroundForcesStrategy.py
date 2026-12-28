@@ -30,7 +30,10 @@ class QGroundForcesStrategy(QGroupBox):
 
         layout = QVBoxLayout()
         for enemy_cp in self.cp.connected_points:
-            if enemy_cp.captured.is_red:
+            if (
+                not enemy_cp.is_friendly(self.cp.captured)
+                and not enemy_cp.captured.is_neutral
+            ):
                 layout.addWidget(QLabel(enemy_cp.name))
                 layout.addWidget(QGroundForcesStrategySelector(self.cp, enemy_cp))
                 if self.game.settings.enable_frontline_cheats:
