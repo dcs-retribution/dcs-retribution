@@ -21,6 +21,24 @@ jobs:
       ref: ${{ github.event.pull_request.head.sha }}
       channel: preview
 
+  # Branch protection on dev requires a check named "build". Jobs from a reusable
+  # workflow are reported as "package / ...", so this job reports the package result
+  # under the required name. It must run even when packaging fails: GitHub counts a
+  # skipped required check as passing.
+  build:
+    needs: [package]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the package job
+        env:
+          RESULT: ${{ needs.package.result }}
+        run: |
+          if [ "$RESULT" != "success" ]; then
+            echo "::error::Packaging finished with '$RESULT'."
+            exit 1
+          fi
+
   notify:
     name: Notify Discord
     needs: [package]

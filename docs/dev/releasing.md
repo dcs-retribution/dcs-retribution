@@ -102,6 +102,10 @@ problem and run the workflow again.
 
 ## Repository settings
 
+* Branch protection on dev requires the `build` check. That's a small job in
+  `build.yml` that reports the package result under that name, because jobs from the
+  reusable `package.yml` show up as `package / ...`. Keep the name, or update branch
+  protection if you change it.
 * **Settings → Actions → General → "Allow GitHub Actions to create and approve pull
   requests"** must be on for the version bump and issue template PRs.
 * PRs opened with `GITHUB_TOKEN` don't start CI. Close and reopen them to run the
