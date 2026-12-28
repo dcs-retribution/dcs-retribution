@@ -52,6 +52,14 @@ class CombatResolutionMethod(Enum):
 
 
 @unique
+class DtcCartridgeLoading(Enum):
+    OFF = "Off"
+    PILOT = "Pilot loads it"
+    SPAWN = "Load at spawn"
+    MATCH_START = "Match the start"
+
+
+@unique
 class DefaultPlayerLaserCode(Enum):
     DEFAULT_1688 = "Default (1688)"
     ALLOCATE_OWN = "Allocate own (unique per flight)"
@@ -1091,6 +1099,24 @@ class Settings:
         detail=(
             "The number of observers slots to generate for each side. "
             'Use this to allow spectators when disabling "Allow external views".'
+        ),
+    )
+    dtc_cartridge_loading: DtcCartridgeLoading = choices_option(
+        "DTC data cartridges (F/A-18C, F-16C, F-14B(U))",
+        page=MISSION_GENERATOR_PAGE,
+        section=GAMEPLAY_SECTION,
+        choices={v.value: v for v in DtcCartridgeLoading},
+        default=DtcCartridgeLoading.MATCH_START,
+        detail=(
+            "Embed a native DCS Data Transfer Cartridge for every blue client "
+            "flight of a DTC-capable jet: named radio presets, recovery "
+            "TACAN/ICLS/ACLS and the attack lane (F/A-18C), recovery fields "
+            "(F-16C), the datalink send-to list (F-14B(U)), and on every jet the "
+            "front line, tanker orbits and enemy SAM sites. Steerpoints come from the mission as before. "
+            "Match the start: hot, runway and air starts spawn with it loaded, "
+            "and a cold start loads it from the jet's DTC page. Pilot loads it: "
+            "it always waits on the DTC page. Load at spawn: it is always "
+            "loaded. Multiplayer clients receive it with the mission download."
         ),
     )
     ground_start_ai_planes: bool = boolean_option(

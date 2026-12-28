@@ -3,6 +3,7 @@ from PySide6.QtWidgets import QTabWidget
 
 from game.ato.flight import Flight
 from qt_ui.models import PackageModel, GameModel
+from qt_ui.windows.mission.flight.QFlightDtcTab import QFlightDtcTab
 from qt_ui.windows.mission.flight.payload.QFlightPayloadTab import QFlightPayloadTab
 from qt_ui.windows.mission.flight.settings.QGeneralFlightSettingsTab import (
     QGeneralFlightSettingsTab,
@@ -35,4 +36,6 @@ class QFlightPlanner(QTabWidget):
         self.addTab(self.general_settings_tab, "General Flight settings")
         self.addTab(self.payload_tab, "Payload")
         self.addTab(self.waypoint_tab, "Waypoints")
+        if QFlightDtcTab.supports(flight):
+            self.addTab(QFlightDtcTab(flight, gm.game.settings), "DTC")
         self.setCurrentIndex(0)
