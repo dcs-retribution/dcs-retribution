@@ -58,10 +58,17 @@ class PluginSettings:
 
 class LuaPluginOption(PluginSettings):
     def __init__(
-        self, identifier: str, name: str, min: Any, max: Any, value: Any
+        self,
+        identifier: str,
+        name: str,
+        min: Any,
+        max: Any,
+        value: Any,
+        choices: Optional[List[str]] = None,
     ) -> None:
         super().__init__(identifier, value)
         self.name = name
+        self.choices = choices if isinstance(value, str) else None
         if type(value) == int or type(value) == float:
             self.min, self.max = min, max
         else:
@@ -94,6 +101,7 @@ class LuaPluginDefinition:
                     min=option.get("minimumValue", 0),
                     max=option.get("maximumValue", 10000),
                     value=option.get("defaultValue"),
+                    choices=option.get("choices"),
                 )
             )
 
@@ -180,7 +188,12 @@ class LuaPlugin(PluginSettings):
         if self.options:
             option_decls = []
             for option in self.options:
-                value = str(option.get_value).lower()
+                raw_value = option.get_value
+                if isinstance(raw_value, str):
+                    escaped = raw_value.replace("\\", "\\\\").replace('"', '\\"')
+                    value = f'"{escaped}"'
+                else:
+                    value = str(raw_value).lower()
                 name = option.identifier
                 option_decls.append(f"    dcsRetribution.plugins.{name} = {value}")
 

@@ -14,6 +14,12 @@
             "defaultValue": false
         },
         {
+            "nameInUI": "Airboss Recovery Tanker Takeoff Type",
+            "mnemonic": "tankerTakeoffType",
+            "defaultValue": "Hot",
+            "choices": ["Hot", "In Flight"]
+        },
+        {
             "nameInUI": "Enable Airboss AWACS",
             "mnemonic": "enableAWACS",
             "defaultValue": false
