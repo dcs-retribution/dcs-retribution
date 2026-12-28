@@ -19,6 +19,10 @@ hash after the number is the exact commit; `git show 8885507b` finds it.
 The version comes from `game/version.py`, so nightlies show the same X.Y.Z as the
 betas until the first beta's Prepare PR (below) moves dev to the next version.
 
+On Discord, each nightly is announced in the alphas channel and each beta in the betas
+channel, with a link that needs no GitHub login. Push builds and releases aren't
+announced; post releases by hand.
+
 The build identity comes from `resources/buildnumber`, `resources/gitsha` and
 `resources/channel`, which `.github/workflows/package.yml` writes before packaging and
 `game/version.py` reads at startup.
@@ -112,8 +116,8 @@ problem and run the workflow again.
   checks. An optional `RELEASE_TOKEN` secret, a fine-grained token or GitHub App token
   with contents, pull requests and workflows write access, avoids that and the push
   limit above. When set, it's used for every branch, tag, release and PR these
-  workflows create. Its pushes do start the Build workflow, so cutting a test branch with it
-  also posts a preview-build message to the betas channel.
-* `discord_webhook_alphas` (push builds of dev, nightlies) and `discord_webhook_betas`
-  (push builds of test branches, betas) are used as before. Releases aren't announced
-  automatically.
+  workflows create.
+* `discord_webhook_alphas` is used for nightlies and `discord_webhook_betas` for betas.
+* Don't point anything that relays this repository's GitHub releases (a repository
+  webhook with the Releases event, or a feed bot) at the releases channel. It fires for
+  every beta and for the nightly too, not only for releases.

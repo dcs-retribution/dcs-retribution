@@ -38,21 +38,3 @@ jobs:
             echo "::error::Packaging finished with '$RESULT'."
             exit 1
           fi
-
-  notify:
-    name: Notify Discord
-    needs: [package]
-    if: >-
-      github.repository == 'dcs-retribution/dcs-retribution' &&
-      (github.ref_name == 'dev' || startsWith(github.ref_name, 'test'))
-    runs-on: ubuntu-latest
-    steps:
-      - name: Send status to Discord
-        uses: stegzilla/discord-notify@v2
-        with:
-          webhook_url: ${{ startsWith(github.ref_name, 'test') && secrets.discord_webhook_betas || secrets.discord_webhook_alphas }}
-          title: "Build #${{ needs.package.outputs.build-number }} available!"
-          message: "**Branch:** ${{ github.ref_name }}\n**Version:** v${{ needs.package.outputs.version }}\n**Download link:\n** https://github.com/dcs-retribution/dcs-retribution/actions/runs/${{ github.run_id }}"
-          include_image: true
-          avatar_url: https://github.githubassets.com/images/modules/logos_page/GitHub-Mark.png
-          username: GitHub Build Notifier
