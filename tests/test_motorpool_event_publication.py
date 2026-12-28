@@ -45,6 +45,9 @@ class HashableCP(SimpleNamespace):
     def __hash__(self) -> int:  # type: ignore[override]
         return id(self)
 
+    def is_friendly(self, to_player: Player) -> bool:
+        return self.captured == to_player
+
 
 def _unit_type() -> GroundUnitType:
     return next(GroundUnitType.for_dcs_type(Armor.M_1_Abrams))
@@ -258,7 +261,7 @@ def test_transfer_intermediate_move_emits_one_final_motorpool_update(
     pending = _make_pending(Player.BLUE)
     pending.pending_transfers = [transfer]
     # Stub network so is_completable does not fail during disband check.
-    cast(Any, pending).network_for = lambda _cp: SimpleNamespace(
+    cast(Any, pending.game).transit_network_for = lambda _p: SimpleNamespace(
         has_path_between=lambda _a, _b: True
     )
     cast(Any, intermediate).is_friendly = lambda _p: True
@@ -297,7 +300,7 @@ def test_transfer_completion_emits_one_final_motorpool_update(
     pending = _make_pending(Player.BLUE)
     pending.pending_transfers = [transfer]
     # Stub network so is_completable does not fail during disband check.
-    cast(Any, pending).network_for = lambda _cp: SimpleNamespace(
+    cast(Any, pending.game).transit_network_for = lambda _p: SimpleNamespace(
         has_path_between=lambda _a, _b: True
     )
     cast(Any, destination).is_friendly = lambda _p: True
@@ -330,7 +333,7 @@ def test_transfer_disband_escape_and_destruction_emit_one_final_motorpool_update
     pending = _make_pending(Player.BLUE)
     pending.pending_transfers = [transfer]
     # Make is_completable return False so disband fires.
-    cast(Any, pending).network_for = lambda _cp: SimpleNamespace(
+    cast(Any, pending.game).transit_network_for = lambda _p: SimpleNamespace(
         has_path_between=lambda _a, _b: True
     )
     cast(Any, origin).is_friendly = lambda _p: False

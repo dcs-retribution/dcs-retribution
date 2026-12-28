@@ -91,6 +91,9 @@ class HashableCP:
     def __eq__(self, other: object) -> bool:
         return self is other
 
+    def is_friendly(self, to_player: Player) -> bool:
+        return self.captured == to_player
+
 
 def _cp(name: str, captured: Player = Player.BLUE) -> HashableCP:
     return HashableCP(name, captured)

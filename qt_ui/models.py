@@ -399,10 +399,6 @@ class TransferModel(QAbstractListModel):
     def owner_of(transfer: TransferOrder) -> Player:
         return transfer.player
 
-    @property
-    def transfers(self) -> PendingTransfers:
-        return self.game_model.game.coalition_for(player=Player.BLUE).transfers
-
     def _transfers_for(self, player: Player) -> PendingTransfers:
         return self.game_model.game.coalition_for(player=player).transfers
 
@@ -509,10 +505,17 @@ class TransferModel(QAbstractListModel):
             insert_row = len(self._transfers_for(Player.BLUE).pending_transfers)
         else:
             insert_row = self.rowCount()
+        transfers = self._transfers_for(self.owner_of(transfer))
+        count_before = transfers.pending_transfer_count
         self.beginInsertRows(QModelIndex(), insert_row, insert_row)
         events = GameUpdateEvents()
-        self._transfers_for(self.owner_of(transfer)).new_transfer(transfer, now, events)
+        transfers.new_transfer(transfer, now, events)
         self.endInsertRows()
+        if transfers.pending_transfer_count > count_before + 1:
+            # Airlift planning split the transfer into more rows than were
+            # announced, so resync the views.
+            self.beginResetModel()
+            self.endResetModel()
         # The Qt model supplies its own event batch, so it owns the mid-turn
         # motorpool refresh that PendingTransfers performs only on its
         # standalone path. Without it the published payload carries stale

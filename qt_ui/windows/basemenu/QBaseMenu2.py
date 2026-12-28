@@ -1,5 +1,3 @@
-from typing import Any
-
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QCloseEvent, QPixmap
 from PySide6.QtWidgets import (
@@ -14,6 +12,7 @@ from PySide6.QtWidgets import (
 )
 
 from game import Game
+from game.coalition import Coalition
 from game.ato.flighttype import FlightType
 from game.config import RUNWAY_REPAIR_COST
 from game.radio.ICLSContainer import ICLSContainer
@@ -222,12 +221,6 @@ class QBaseMenu2(QDialog):
             )
         )
 
-    @property
-    def has_transfer_destinations(self) -> bool:
-        return self.game_model.game.transit_network_for(
-            self.cp.captured
-        ).has_destinations(self.cp)
-
     def update_cheat_runway_state_text(self) -> None:
         if self.cp.runway_can_be_repaired:
             self.cheat_runway_state.setText("CHEAT: Repair runway")
@@ -405,8 +398,8 @@ class QBaseMenu2(QDialog):
     def open_transfer_dialog(self) -> None:
         NewUnitTransferDialog(self.game_model, self.cp, parent=self.window()).show()
 
-    def _budget_coalition(self, game: Game) -> Any:
-        if self.cp.captured.is_red:
+    def _budget_coalition(self, game: Game) -> Coalition:
+        if self.cp.captured.is_red and game.settings.enable_enemy_buy_sell:
             return game.red
         return game.blue
 

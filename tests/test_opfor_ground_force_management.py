@@ -13,6 +13,7 @@ from PySide6.QtGui import QContextMenuEvent
 from PySide6.QtWidgets import QApplication, QLabel, QMenu
 
 from game.purchaseadapter import GroundUnitPurchaseAdapter
+from game.sim import GameUpdateEvents
 from game.migrator import Migrator
 from game.theater.base import Base
 from game.theater.player import Player
@@ -30,6 +31,9 @@ from qt_ui.windows.basemenu.NewUnitTransferDialog import (
     TransferDestinationComboBox,
 )
 from qt_ui.windows.basemenu.QBaseMenu2 import QBaseMenu2
+from qt_ui.windows.basemenu.ground_forces.QGroundForcesStrategy import (
+    QGroundForcesStrategy,
+)
 from qt_ui.windows.settings.QSettingsWindow import CheatSettingsBox
 
 
@@ -245,10 +249,26 @@ def test_red_base_menu_budget_uses_captured_coalition() -> None:
         SimpleNamespace(
             blue=SimpleNamespace(budget=10),
             red=SimpleNamespace(budget=20),
+            settings=SimpleNamespace(enable_enemy_buy_sell=True),
         )
     )
     menu.budget_display.setText.assert_called_once()
     assert "20" in menu.budget_display.setText.call_args.args[0]
+
+
+@typing.no_type_check
+def test_red_base_menu_budget_shows_blue_budget_with_cheat_disabled() -> None:
+    menu = QBaseMenu2.__new__(QBaseMenu2)
+    menu.cp = SimpleNamespace(captured=Player.RED)
+    menu.budget_display = MagicMock()
+    menu.update_budget(
+        SimpleNamespace(
+            blue=SimpleNamespace(budget=10),
+            red=SimpleNamespace(budget=20),
+            settings=SimpleNamespace(enable_enemy_buy_sell=False),
+        )
+    )
+    assert "10" in menu.budget_display.setText.call_args.args[0]
 
 
 @typing.no_type_check
@@ -271,7 +291,7 @@ def test_transfer_routing_uses_owner_after_origin_is_captured() -> None:
     pending = PendingTransfers(cast(Any, game), Player.BLUE)
     transfer = TransferOrder(origin, destination, {}, player=Player.BLUE)
 
-    assert pending.network_for(transfer.position) is blue_network
+    assert pending.network is blue_network
 
 
 @typing.no_type_check
@@ -334,3 +354,113 @@ def test_airlift_rejects_helicopter_when_pickup_to_drop_off_exceeds_range() -> N
     airfield = cast(Any, SimpleNamespace(position=home))
 
     assert not planner.compatible_with_mission(helicopter, airfield)
+
+
+def _cancel_test_point(name: str, captured: Player) -> Any:
+    point = SimpleNamespace(
+        name=name, captured=captured, base=Base(), position=object()
+    )
+    point.is_friendly = lambda player: point.captured == player
+    return point
+
+
+@typing.no_type_check
+def test_cancel_refunds_multi_hop_transfer_at_origin() -> None:
+    unit_type = cast(Any, object())
+    origin = _cancel_test_point("Origin", Player.BLUE)
+    stop = _cancel_test_point("Stop", Player.BLUE)
+    destination = _cancel_test_point("Destination", Player.BLUE)
+    pending = PendingTransfers(cast(Any, SimpleNamespace()), Player.BLUE)
+    transfer = TransferOrder(origin, destination, {unit_type: 2}, player=Player.BLUE)
+    pending.pending_transfers.append(transfer)
+    transfer.position = stop
+
+    pending.cancel_transfer(transfer, GameUpdateEvents())
+
+    assert origin.base.total_units_of_type(unit_type) == 2
+    assert stop.base.total_units_of_type(unit_type) == 0
+    assert pending.pending_transfers == []
+
+
+@typing.no_type_check
+def test_cancel_after_origin_capture_halts_units_instead_of_refunding_enemy() -> None:
+    unit_type = cast(Any, object())
+    origin = _cancel_test_point("Origin", Player.RED)
+    stop = _cancel_test_point("Stop", Player.RED)
+    destination = _cancel_test_point("Destination", Player.RED)
+    pending = PendingTransfers(cast(Any, SimpleNamespace()), Player.RED)
+    transfer = TransferOrder(origin, destination, {unit_type: 1}, player=Player.RED)
+    pending.pending_transfers.append(transfer)
+    transfer.position = stop
+    origin.captured = Player.BLUE
+
+    pending.cancel_transfer(transfer, GameUpdateEvents())
+
+    assert origin.base.total_units_of_type(unit_type) == 0
+    assert stop.base.total_units_of_type(unit_type) == 1
+
+
+@typing.no_type_check
+def test_cancel_at_captured_origin_does_not_hand_units_to_enemy() -> None:
+    unit_type = cast(Any, object())
+    origin = _cancel_test_point("Origin", Player.RED)
+    destination = _cancel_test_point("Destination", Player.RED)
+    pending = PendingTransfers(cast(Any, SimpleNamespace()), Player.RED)
+    transfer = TransferOrder(origin, destination, {unit_type: 1}, player=Player.RED)
+    pending.pending_transfers.append(transfer)
+    origin.captured = Player.BLUE
+
+    pending.cancel_transfer(transfer, GameUpdateEvents())
+
+    assert origin.base.total_units_of_type(unit_type) == 0
+    assert transfer.units == {}
+
+
+@typing.no_type_check
+def test_red_ground_forces_strategy_lists_only_hostile_neighbours(
+    app: QApplication,
+) -> None:
+    def point(name: str, captured: Player) -> Any:
+        p = SimpleNamespace(id=name, name=name, captured=captured, stances={})
+        p.is_friendly = lambda player: p.captured == player
+        return p
+
+    blue = point("Blue", Player.BLUE)
+    red_neighbour = point("Red neighbour", Player.RED)
+    neutral = point("Neutral", Player.NEUTRAL)
+    cp = point("Red base", Player.RED)
+    cp.connected_points = [blue, red_neighbour, neutral]
+    game = SimpleNamespace(settings=SimpleNamespace(enable_frontline_cheats=False))
+
+    strategy = QGroundForcesStrategy(cp, game)
+
+    labels = [label.text() for label in strategy.findChildren(QLabel)]
+    assert labels == ["Blue"]
+    assert set(cp.stances) == {"Blue"}
+
+
+@typing.no_type_check
+def test_transfer_model_resets_when_airlift_split_adds_rows() -> None:
+    blue_transfers = PendingTransfers(cast(Any, SimpleNamespace()), Player.BLUE)
+    transfer = cast(
+        Any, SimpleNamespace(player=Player.BLUE, origin=None, destination=None)
+    )
+    split = cast(Any, SimpleNamespace(player=Player.BLUE))
+
+    def new_transfer(new: Any, _now: Any, _events: Any) -> None:
+        blue_transfers.pending_transfers.extend([new, split])
+
+    blue_transfers.new_transfer = new_transfer
+    game = SimpleNamespace(
+        settings=SimpleNamespace(enable_enemy_buy_sell=False),
+        coalition_for=lambda player: SimpleNamespace(transfers=blue_transfers),
+        refresh_motorpools=lambda *args, **kwargs: False,
+    )
+    model = TransferModel(cast(Any, SimpleNamespace(game=game)))
+    resets = []
+    model.modelReset.connect(lambda: resets.append(True))
+
+    model.new_transfer(transfer, datetime.now())
+
+    assert model.rowCount() == 2
+    assert resets == [True]

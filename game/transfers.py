@@ -671,13 +671,14 @@ class PendingTransfers:
     def index_of_transfer(self, transfer: TransferOrder) -> int:
         return self.pending_transfers.index(transfer)
 
-    def network_for(self, control_point: ControlPoint) -> TransitNetwork:
+    @property
+    def network(self) -> TransitNetwork:
         return self.game.transit_network_for(self.player)
 
     def arrange_transport(
         self, transfer: TransferOrder, now: datetime, events: GameUpdateEvents
     ) -> None:
-        network = self.network_for(transfer.position)
+        network = self.network
         path = network.shortest_path_between(transfer.position, transfer.destination)
         next_stop = path[0]
         if not transfer.request_airflift:
@@ -818,7 +819,17 @@ class PendingTransfers:
         if transfer.transport is not None:
             self.cancel_transport(transfer.transport, transfer, events)
         self.pending_transfers.remove(transfer)
-        transfer.origin.base.commission_units(transfer.units)
+        position = transfer.position
+        escape = transfer.find_escape_route()
+        if transfer.origin.is_friendly(self.player):
+            transfer.disband_at(transfer.origin)
+        else:
+            # Refunding at a captured origin would hand the units to its new
+            # owner, so they halt where they are instead.
+            transfer.disband()
+            events.update_motorpools_at(position)
+            if escape is not None:
+                events.update_motorpools_at(escape)
         # Both ends are marked: cancelling changes the destination's
         # inbound-units projection as well as the origin's reserve.
         events.update_motorpools_at(transfer.origin, transfer.destination)
@@ -878,7 +889,7 @@ class PendingTransfers:
         """
         completable_transfers = []
         for transfer in self.pending_transfers:
-            if not transfer.is_completable(self.network_for(transfer.position)):
+            if not transfer.is_completable(self.network):
                 origin = transfer.position
                 escape = transfer.find_escape_route()
                 if transfer.transport:
@@ -914,7 +925,7 @@ class PendingTransfers:
         if control_point.has_factory:
             is_major_hub = control_point.total_aircraft_parking(parking_type) > 0
             # Check if there is a CP which is only reachable via Airlift
-            transit_network = self.network_for(control_point)
+            transit_network = self.network
             for cp in self.game.theater.control_points_for(self.player):
                 # check if the CP has no factory, is reachable from the current
                 # position and can only be reached with airlift connections
