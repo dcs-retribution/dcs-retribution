@@ -12,6 +12,7 @@ stdlib-only Python.
 |---|---|---|
 | Update pydcs to a new DCS version | New DCS patch; "update/bump pydcs" | [.claude/skills/update-pydcs/SKILL.md](.claude/skills/update-pydcs/SKILL.md) |
 | Add or update a mod | New mod, new mod version, mod units moved to base game | [.claude/skills/mod-support/SKILL.md](.claude/skills/mod-support/SKILL.md) |
+| Nightly, beta and release builds | "cut a beta", "release", hotfix, build numbers | [docs/dev/releasing.md](docs/dev/releasing.md) |
 
 Planned: terrain/beacon updates (wiki *New-terrain-module-checklist*).
 
