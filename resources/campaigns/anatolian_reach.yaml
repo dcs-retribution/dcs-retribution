@@ -1,7 +1,7 @@
 ---
 name: Syria - Anatolian Reach
 theater: Syria
-authors: RetLab
+authors: BradySox
 # Trimmed from the shipped USA-Israel 2000: the US brings tankers, control and a
 # carrier, not bombers or attack jets. Combined Joint Task Forces Blue, so the
 # Israeli and US squadron presets can both be used by name.
@@ -115,7 +115,7 @@ description: >-
 recommended_enemy_faction:
   country: Combined Joint Task Forces Red
   name: Turkey-Russia 2004 (Anatolian Reach)
-  authors: RetLab
+  authors: BradySox
   description:
     <p>The Ankara-Moscow air-defence protocol of 2004, with Syria as the third
     partner. Turkish F-16s and Phantoms in the west and south; Russian
