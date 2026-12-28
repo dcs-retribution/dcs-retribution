@@ -41,6 +41,7 @@
 * **[Campaign]** New campaign: Germany - Northern Shield 1988 (Cold War Germany map), by RetLab, built on Starfire's Crossing the Rubicon, SAM sites from Carsten's Cold War Germany Framework and S3ntry's Germany CW Template, drawn as FIXED sites
 
 ## Fixes
+* **[Logistics]** Helicopter airlifts check their range to the actual drop-off point instead of the pickup point, and an airlift split keeps the split units where the transfer currently is.
 * **[Mission Generation]** A strike against a target with no units left, such as a destroyed building, made mission generation fail. The strike now generates with no bombing tasks.
 * **[UX]** Clicking a motorpool that was added to an existing save when it was loaded raised an error instead of opening it; such motorpools now open like any other.
 * **[Mission Generation]** A payload with an empty pylon was thrown away whole and the aircraft was planned carrying nothing at all: the Tornado IDS strike fit leaves four stations free, so a Tornado sent on a strike flew with no bombs.

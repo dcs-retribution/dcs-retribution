@@ -448,6 +448,8 @@ class MultiGroupTransport(MissionTarget, Transport):
         Transport.__init__(self, destination)
         self.origin = origin
         self.transfers: List[TransferOrder] = []
+        #: Owner of the transfers this transport carries, kept after it empties.
+        self.owner: Optional[Player] = None
 
     def is_friendly(self, to_player: Player) -> bool:
         return self.player_owned == to_player
@@ -455,6 +457,7 @@ class MultiGroupTransport(MissionTarget, Transport):
     def add_units(self, transfer: TransferOrder) -> None:
         if self.transfers and transfer.player is not self.player_owned:
             raise ValueError("Transport ownership does not match transfer's player")
+        self.owner = transfer.player
         self.transfers.append(transfer)
         transfer.transport = self
 
@@ -500,9 +503,12 @@ class MultiGroupTransport(MissionTarget, Transport):
 
     @property
     def player_owned(self) -> Player:
-        if not self.transfers:
-            raise RuntimeError("Transport has no transfers")
-        return self.transfers[0].player
+        if self.transfers:
+            return self.transfers[0].player
+        # An emptied transport can still be a package target. Saves from before
+        # owners were recorded fall back to the origin's owner.
+        owner = getattr(self, "owner", None)
+        return owner if owner is not None else self.origin.captured
 
     def find_escape_route(self) -> Optional[ControlPoint]:
         raise NotImplementedError
@@ -766,6 +772,7 @@ class PendingTransfers:
             units,
             player=transfer.player,
         )
+        new_transfer.position = transfer.position
         self.pending_transfers.append(new_transfer)
         return new_transfer
 
@@ -819,17 +826,13 @@ class PendingTransfers:
         if transfer.transport is not None:
             self.cancel_transport(transfer.transport, transfer, events)
         self.pending_transfers.remove(transfer)
-        position = transfer.position
-        escape = transfer.find_escape_route()
         if transfer.origin.is_friendly(self.player):
             transfer.disband_at(transfer.origin)
         else:
             # Refunding at a captured origin would hand the units to its new
             # owner, so they halt where they are instead.
             transfer.disband()
-            events.update_motorpools_at(position)
-            if escape is not None:
-                events.update_motorpools_at(escape)
+            events.update_motorpools_at(transfer.position)
         # Both ends are marked: cancelling changes the destination's
         # inbound-units projection as well as the origin's reserve.
         events.update_motorpools_at(transfer.origin, transfer.destination)

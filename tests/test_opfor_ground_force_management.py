@@ -494,3 +494,44 @@ def test_red_ground_forces_hq_shows_frontline_controls_only_with_cheat(
 
     expected = ["recruitment", "strategy"] if cheat_enabled else ["recruitment"]
     assert created == expected
+
+
+def _transport_test_points() -> tuple[Any, Any]:
+    origin = cast(
+        Any, SimpleNamespace(name="Origin", captured=Player.RED, position=object())
+    )
+    destination = cast(Any, SimpleNamespace(name="Destination", position=object()))
+    return origin, destination
+
+
+def test_emptied_transport_keeps_owner_of_its_last_transfer() -> None:
+    origin, destination = _transport_test_points()
+    transfer = TransferOrder(origin, destination, {}, player=Player.RED)
+    convoy = MultiGroupTransport("Convoy", origin, destination)
+    convoy.add_units(transfer)
+    convoy.remove_units(transfer)
+    origin.captured = Player.BLUE
+
+    assert convoy.player_owned is Player.RED
+    assert convoy.is_friendly(Player.RED)
+
+
+def test_emptied_transport_from_old_save_falls_back_to_origin_owner() -> None:
+    origin, destination = _transport_test_points()
+    convoy = MultiGroupTransport("Convoy", origin, destination)
+    del convoy.owner
+
+    assert convoy.player_owned is Player.RED
+
+
+def test_split_transfer_stays_at_current_position() -> None:
+    unit_type = cast(Any, object())
+    origin, destination = _transport_test_points()
+    stop = cast(Any, SimpleNamespace(name="Stop", position=object()))
+    pending = PendingTransfers(cast(Any, SimpleNamespace()), Player.RED)
+    transfer = TransferOrder(origin, destination, {unit_type: 4}, player=Player.RED)
+    transfer.position = stop
+
+    split = pending.split_transfer(transfer, 2)
+
+    assert split.position is stop
