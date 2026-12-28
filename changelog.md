@@ -40,6 +40,9 @@
 
 ## Fixes
 <<<<<<< HEAD
+<<<<<<< HEAD
+=======
+>>>>>>> d0f8ab05c57e5708fb21f05c182136f27c77e4f5
 * **[CSAR]** Mayday and SAR radio calls and the F10 active-rescue list now announce AI pilots by their campaign name instead of the raw package-target unit name, an aircraft type, or an id fragment: mission generation supplies each AI unit's pilot, human pilots keep their own identification, and pre-placed survivors' "requests SAR" call drops its id fragment.
 * **[CSAR]** Survivor messages now show who is down, not the package target: same-flight ejectees display their aircraft/slot instead of repeating the rescue target's name (e.g. no more several "Randy Campbell"s on one F10 menu).
 * **[CSAR]** The generated mission now packages a looping ADF beacon tone at `l10n/DEFAULT/beacon.ogg`, the path the beacon transmitter requests, for both pre-placed and mid-mission survivors.
@@ -49,7 +52,6 @@
 * **[CSAR]** Pilots ejected and delivered home in the same mission are now returned to the squadron instead of being placed on the map as brand-new downed pilots, so the next turn no longer asks you to rescue people you already brought home.
 * **[CSAR]** Survivors who eject mid-mission are now visible on the F10 map and the MFD like pre-placed survivors; the spawn used to inherit the hidden pilot template's flags.
 * **[CSAR]** Mid-mission survivors now stand where their parachute touched down instead of at the ejection point kilometres away: the touchdown is attributed to the closest friendly ejection within a plausible parachute drift (5 km) and descent time (15 minutes), an opposing side's chute landing or an over-age descent no longer moves a friendly survivor, and water landings, ground exits and the aircraft's identity are preserved.
-=======
 * **[UX]** Clicking a motorpool that was added to an existing save when it was loaded raised an error instead of opening it; such motorpools now open like any other.
 * **[Mission Generation]** A payload with an empty pylon was thrown away whole and the aircraft was planned carrying nothing at all: the Tornado IDS strike fit leaves four stations free, so a Tornado sent on a strike flew with no bombs.
 * **[Campaign AI]** OPFOR's outstanding aircraft and ground unit orders were only refunded on a turn re-plan when the player's "Automate aircraft reinforcements" setting was on; they are now always refunded, as intended.
@@ -57,7 +59,6 @@
 * **[UX]** Editing a faction from the Air Wing dialog now takes effect in the running campaign; only preset-group changes did before.
 * **[UX]** The faction editor's tick boxes did nothing outside the New Game wizard; entries have a remove button there instead, which refuses a unit the campaign still has deployed.
 * **[UX]** The faction editor sorts its lists by the name shown rather than the internal DCS id.
->>>>>>> f3207f55653156f0ceeb235b6331652ec546b5cd
 * **[Mission Generation]** Fix mission generation dying on "Duplicate convoy unit": convoy and cargo-ship names no longer reset each turn onto a convoy still in transit.
 * **[Mission Generator]** Dynamically allocated TACAN channels no longer collide with map beacons: DME/VOR-DME beacons (which share TACAN's channelization) are now blacklisted alongside TACAN/VORTAC, and beacons whose DCS data omits a channel (e.g. Syria's KALDE "KAD" VOR-DME) have their channel/band derived from the beacon's VHF frequency per the ICAO VOR/TACAN channelling plan instead of being silently skipped. The "Assign TACAN" dialog now warns in real time when the selected channel/band is already in use by a map beacon or another carrier/airfield/flight. (#36)
 * **[Map]** Right-clicking a front line under a blue flight-plan route now opens the new-package dialog instead of the browser context menu (the route's invisible hover overlay swallowed the click).
