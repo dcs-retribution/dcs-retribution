@@ -464,3 +464,33 @@ def test_transfer_model_resets_when_airlift_split_adds_rows() -> None:
 
     assert model.rowCount() == 2
     assert resets == [True]
+
+
+@pytest.mark.parametrize("cheat_enabled", [True, False])
+def test_red_ground_forces_hq_shows_frontline_controls_only_with_cheat(
+    app: QApplication, monkeypatch: pytest.MonkeyPatch, cheat_enabled: bool
+) -> None:
+    from PySide6.QtWidgets import QWidget
+
+    import qt_ui.windows.basemenu.ground_forces.QGroundForcesHQ as hq_module
+
+    created: list[str] = []
+
+    def stub(name: str) -> Any:
+        def make(*_args: Any) -> QWidget:
+            created.append(name)
+            return QWidget()
+
+        return make
+
+    monkeypatch.setattr(hq_module, "QArmorRecruitmentMenu", stub("recruitment"))
+    monkeypatch.setattr(hq_module, "QGroundForcesStrategy", stub("strategy"))
+    cp = SimpleNamespace(captured=Player.RED)
+    game = SimpleNamespace(
+        settings=SimpleNamespace(enable_enemy_buy_sell=cheat_enabled)
+    )
+
+    hq_module.QGroundForcesHQ(cast(Any, cp), cast(Any, SimpleNamespace(game=game)))
+
+    expected = ["recruitment", "strategy"] if cheat_enabled else ["recruitment"]
+    assert created == expected
