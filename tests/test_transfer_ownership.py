@@ -25,6 +25,9 @@ class HashableCP(SimpleNamespace):
     def __hash__(self) -> int:  # type: ignore[override]
         return id(self)
 
+    def is_friendly(self, to_player: Player) -> bool:
+        return self.captured == to_player
+
 
 def _cp(name: str, captured: Player = Player.BLUE) -> Any:
     """A minimal control-point stand-in for transfer tests."""

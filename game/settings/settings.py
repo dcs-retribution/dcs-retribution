@@ -867,6 +867,16 @@ class Settings:
         HQ_AUTOMATION_SECTION,
         default=True,
     )
+    automate_opfor_front_line_stance: bool = boolean_option(
+        "Automatically manage OPFOR front line stances",
+        CAMPAIGN_MANAGEMENT_PAGE,
+        HQ_AUTOMATION_SECTION,
+        default=True,
+        detail=(
+            "Only applies while the OPFOR buy/sell cheat is enabled. Otherwise "
+            "the OPFOR AI always manages its own stances."
+        ),
+    )
     auto_procurement_balance: int = bounded_int_option(
         "AI ground unit procurement budget ratio (%) for OWNFOR",
         CAMPAIGN_MANAGEMENT_PAGE,

@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
 )
 
 from game import Game
+from game.coalition import Coalition
 from game.ato.flighttype import FlightType
 from game.config import RUNWAY_REPAIR_COST
 from game.radio.ICLSContainer import ICLSContainer
@@ -153,7 +154,7 @@ class QBaseMenu2(QDialog):
             runway_attack_button.setProperty("style", "btn-danger")
             runway_attack_button.clicked.connect(self.new_package)
 
-        if self.cp.captured.is_blue and self.has_transfer_destinations:
+        if self.can_transfer_units:
             transfer_button = QPushButton("Transfer Units")
             transfer_button.setProperty("style", "btn-success")
             bottom_row.addWidget(transfer_button)
@@ -167,7 +168,9 @@ class QBaseMenu2(QDialog):
             capture_button.clicked.connect(self.cheat_capture)
 
         self.budget_display = QLabel(
-            UnitTransactionFrame.BUDGET_FORMAT.format(self.game_model.game.blue.budget)
+            UnitTransactionFrame.BUDGET_FORMAT.format(
+                self._budget_coalition(self.game_model.game).budget
+            )
         )
         self.budget_display.setAlignment(
             Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignBottom
@@ -208,10 +211,15 @@ class QBaseMenu2(QDialog):
         self.close()
 
     @property
-    def has_transfer_destinations(self) -> bool:
-        return self.game_model.game.transit_network_for(
-            self.cp.captured
-        ).has_destinations(self.cp)
+    def can_transfer_units(self) -> bool:
+        owner = self.cp.captured
+        return (
+            not owner.is_neutral
+            and (owner.is_blue or self.game_model.game.settings.enable_enemy_buy_sell)
+            and self.game_model.game.transit_network_for(owner).has_destinations(
+                self.cp
+            )
+        )
 
     def update_cheat_runway_state_text(self) -> None:
         if self.cp.runway_can_be_repaired:
@@ -390,7 +398,14 @@ class QBaseMenu2(QDialog):
     def open_transfer_dialog(self) -> None:
         NewUnitTransferDialog(self.game_model, self.cp, parent=self.window()).show()
 
+    def _budget_coalition(self, game: Game) -> Coalition:
+        if self.cp.captured.is_red and game.settings.enable_enemy_buy_sell:
+            return game.red
+        return game.blue
+
     def update_budget(self, game: Game) -> None:
         self.budget_display.setText(
-            UnitTransactionFrame.BUDGET_FORMAT.format(game.blue.budget)
+            UnitTransactionFrame.BUDGET_FORMAT.format(
+                self._budget_coalition(game).budget
+            )
         )

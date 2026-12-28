@@ -8,6 +8,7 @@ airboss_options = {
     ["rescueHeloDistance"] = 50,
     ["enableAWACS"] = false,
     ["enableTanker"] = false,
+    ["tankerTakeoffType"] = "Hot", -- "Hot" or "In Flight"
     ["enableForLHA"] = true,
     ["useUH60mod"] = false,
     ["rescueDuration"] = 3,
@@ -26,6 +27,7 @@ if dcsRetribution then
         airboss_options.rescueHeloDistance = dcsRetribution.plugins.airboss.rescueHeloDistance
         airboss_options.enableAWACS = dcsRetribution.plugins.airboss.enableAWACS
         airboss_options.enableTanker = dcsRetribution.plugins.airboss.enableTanker
+        airboss_options.tankerTakeoffType = dcsRetribution.plugins.airboss.tankerTakeoffType
         airboss_options.enableForLHA = dcsRetribution.plugins.airboss.enableForLHA
         airboss_options.useUH60mod = dcsRetribution.plugins.airboss.useUH60mod
         airboss_options.rescueDuration = dcsRetribution.plugins.airboss.rescueDuration
@@ -311,7 +313,11 @@ function AddTrickOrTreat(nameOfCarrier)
         local S3TED = RECOVERYTANKER:New(UNIT:FindByName(nameOfCarrier), grp:GetName())
         S3TED:SetTACAN(57, "MLR", "Y")
         S3TED:SetRadio(257, "AM")
-        S3TED:SetTakeoffHot()
+        if airboss_options.tankerTakeoffType == "In Flight" then
+            S3TED:SetTakeoffAir()
+        else
+            S3TED:SetTakeoffHot()
+        end
         S3TED:SetAltitude(8000)
         S3TED:SetSpeed(275)
         S3TED:SetRacetrackDistances(15, 15)

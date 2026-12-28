@@ -2,9 +2,13 @@
 
 ## Features/Improvements
 * **[Mission Generator]** CSAR survivor ADF beacons are now assigned a clear channel — more than 10 kHz from any terrain beacon or in-use mission frequency — and are no longer picked from MOOSE's fixed pool. When no clear channel exists the survivor stays rescuable but no frequency is advertised, instead of emitting a beacon that conflicts with a nearby station. (#LAP-344)
+* **[Builds]** Nightly builds of the dev branch and betas are published on GitHub Releases, so they download without a GitHub account. The window title now shows the build channel, build number and commit, e.g. `v1.6.0-nightly (build 6191, 8885507b)`. Build numbers now count commits, so they jump from about 3400 to about 6200.
+* **[Ground Forces]** Enable OPFOR ground-unit transfers, buy/sell and front-line stance management behind the OPFOR cheat setting. A new "Automatically manage OPFOR front line stances" setting (on by default) decides whether the OPFOR AI keeps setting its own stances while the cheat is on.
+* **[Plugins]** Moose Airboss has a new "Airboss Recovery Tanker Takeoff Type" dropdown (Hot or In Flight) for the S-3B recovery tanker.
 * **[Campaigns]** A campaign air-defense group named with the prefix `FIXED` (e.g. `FIXED SA-2 Damascus`) generates exactly as drawn: every unit at its own position and heading, instead of a stock layout at the group's first unit. Support units the owning faction cannot field are left out, and a faction with a different SAM puts its own radars and launchers on the drawn spots.
 * **[UX]** Add the ability to buy and sell aircraft for OPFOR squadrons through the air wing and squadron dialogs when the "Enable OPFOR Buy/Sell actions" cheat is enabled. Transactions use OPFOR's budget, making it easier for users who want to create missions for the OPFOR side.
 * **[Modding]** Added support for the CurrentHill Iran Military Assets pack: the Shahed-136 launcher, two IRGCN fast-attack craft, and a new `[CH] Iran 2020` faction, behind a New Game mods checkbox. (#886)
+* **[Modding]** Update High Digit SAMs support to 2.1.0: adds the SAMP/T battery (Aster 30, Block 1/1NT/2 launchers up to 200 km, ARABEL and Ground Fire 300 radars) and the SA-7/SA-7b Strela-2 MANPADS, and retires the units the mod dropped.
 * **[Kneeboard]** Use a light-grey daytime kneeboard background instead of near-white, to avoid glare under HDR / Auto-HDR while staying readable in daylight.
 * **[UX]** Hovering a friendly flight's route line on the map highlights it in yellow, and clicking it selects that flight's package (and the flight) in the ATO sidebar.
 * **[UX]** Press Delete with a package selected in the Packages list to cancel it, making it quick to clear several packages in a row.
@@ -39,10 +43,6 @@
 * **[Campaign]** New campaign: Germany - Northern Shield 1988 (Cold War Germany map), by RetLab, built on Starfire's Crossing the Rubicon, SAM sites from Carsten's Cold War Germany Framework and S3ntry's Germany CW Template, drawn as FIXED sites
 
 ## Fixes
-<<<<<<< HEAD
-<<<<<<< HEAD
-=======
->>>>>>> d0f8ab05c57e5708fb21f05c182136f27c77e4f5
 * **[CSAR]** Mayday and SAR radio calls and the F10 active-rescue list now announce AI pilots by their campaign name instead of the raw package-target unit name, an aircraft type, or an id fragment: mission generation supplies each AI unit's pilot, human pilots keep their own identification, and pre-placed survivors' "requests SAR" call drops its id fragment.
 * **[CSAR]** Survivor messages now show who is down, not the package target: same-flight ejectees display their aircraft/slot instead of repeating the rescue target's name (e.g. no more several "Randy Campbell"s on one F10 menu).
 * **[CSAR]** The generated mission now packages a looping ADF beacon tone at `l10n/DEFAULT/beacon.ogg`, the path the beacon transmitter requests, for both pre-placed and mid-mission survivors.
@@ -52,6 +52,8 @@
 * **[CSAR]** Pilots ejected and delivered home in the same mission are now returned to the squadron instead of being placed on the map as brand-new downed pilots, so the next turn no longer asks you to rescue people you already brought home.
 * **[CSAR]** Survivors who eject mid-mission are now visible on the F10 map and the MFD like pre-placed survivors; the spawn used to inherit the hidden pilot template's flags.
 * **[CSAR]** Mid-mission survivors now stand where their parachute touched down instead of at the ejection point kilometres away: the touchdown is attributed to the closest friendly ejection within a plausible parachute drift (5 km) and descent time (15 minutes), an opposing side's chute landing or an over-age descent no longer moves a friendly survivor, and water landings, ground exits and the aircraft's identity are preserved.
+* **[Logistics]** Helicopter airlifts check their range to the actual drop-off point instead of the pickup point, and an airlift split keeps the split units where the transfer currently is.
+* **[Mission Generation]** A strike against a target with no units left, such as a destroyed building, made mission generation fail. The strike now generates with no bombing tasks.
 * **[UX]** Clicking a motorpool that was added to an existing save when it was loaded raised an error instead of opening it; such motorpools now open like any other.
 * **[Mission Generation]** A payload with an empty pylon was thrown away whole and the aircraft was planned carrying nothing at all: the Tornado IDS strike fit leaves four stations free, so a Tornado sent on a strike flew with no bombs.
 * **[Campaign AI]** OPFOR's outstanding aircraft and ground unit orders were only refunded on a turn re-plan when the player's "Automate aircraft reinforcements" setting was on; they are now always refunded, as intended.
@@ -60,6 +62,8 @@
 * **[UX]** The faction editor's tick boxes did nothing outside the New Game wizard; entries have a remove button there instead, which refuses a unit the campaign still has deployed.
 * **[UX]** The faction editor sorts its lists by the name shown rather than the internal DCS id.
 * **[Mission Generation]** Fix mission generation dying on "Duplicate convoy unit": convoy and cargo-ship names no longer reset each turn onto a convoy still in transit.
+* **[Mod Support]** Fix SA-10B/S-300PS sites never spawning at all: High Digit SAMs 2.1.0 dropped the whole S-300PS family, DCS silently discards a unit type it cannot resolve, and Retribution went on believing the site was alive. Now uses the stock S-300PS.
+* **[Modding]** With High Digit SAMs disabled, factions still fielded its SA-14 and SA-24 MANPADS and Polyana-D4M1 command post, which DCS then left out of the mission. They are now removed like the rest of the mod. The SA-24 is also removed with the Ultimate Compilation, which replaces it with the stock Igla-S.
 * **[Mission Generator]** Dynamically allocated TACAN channels no longer collide with map beacons: DME/VOR-DME beacons (which share TACAN's channelization) are now blacklisted alongside TACAN/VORTAC, and beacons whose DCS data omits a channel (e.g. Syria's KALDE "KAD" VOR-DME) have their channel/band derived from the beacon's VHF frequency per the ICAO VOR/TACAN channelling plan instead of being silently skipped. The "Assign TACAN" dialog now warns in real time when the selected channel/band is already in use by a map beacon or another carrier/airfield/flight. (#36)
 * **[Map]** Right-clicking a front line under a blue flight-plan route now opens the new-package dialog instead of the browser context menu (the route's invisible hover overlay swallowed the click).
 * **[Data]** The F-14A-135-GR Early's payload file declared the wrong unitType, so the Early Tomcat flew every tasking unarmed; its loadouts now resolve (with a guard test pinning the payload to the airframe). (#889)

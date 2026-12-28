@@ -11,26 +11,62 @@ def _optional_build_id_component(path: Path) -> str | None:
     return None
 
 
+#: Build identity files, written by CI before packaging (see
+#: .github/workflows/package.yml). None of them exist in a source checkout.
+#:
+#: buildnumber: commit count of the built commit (`git rev-list --count HEAD`).
+#: gitsha: short hash of the built commit.
+#: channel: "preview", "nightly", "beta.N" or "release".
+#: final: legacy release marker, used when there is no channel file.
+RELEASE_CHANNEL = "release"
+DEFAULT_CHANNEL = "preview"
+
 BUILD_NUMBER = _optional_build_id_component(Path("resources/buildnumber"))
 GIT_SHA = _optional_build_id_component(Path("resources/gitsha"))
+CHANNEL = _optional_build_id_component(Path("resources/channel")) or (
+    RELEASE_CHANNEL if Path("resources/final").exists() else None
+)
 
 
-def _build_version_string() -> str:
-    components = [
-        ".".join(str(v) for v in (MAJOR_VERSION, MINOR_VERSION, MICRO_VERSION))
-    ]
-    if BUILD_NUMBER is not None:
-        components.append(BUILD_NUMBER)
-    if GIT_SHA is not None:
-        components.append(GIT_SHA)
-    if not Path("resources/final").exists():
-        components.append("preview")
+def build_version_string(
+    base: str,
+    channel: str | None,
+    build_number: str | None,
+    git_sha: str | None,
+) -> str:
+    """Formats the version shown in the window title, logs and about dialog.
 
-    return "-".join(components)
+    Release builds show only the version number. Every other build names its channel
+    and, when built by CI, the build number and commit, so a screenshot of the window
+    title is enough to identify the exact build:
+
+        1.6.0
+        1.6.0-beta.2 (build 6193, 9f8e7d6c)
+        1.6.0-nightly (build 6191, 8885507b)
+        1.6.0-preview (build 6191, 8885507b)
+        1.6.0-preview
+    """
+    if channel == RELEASE_CHANNEL:
+        return base
+
+    version = f"{base}-{channel or DEFAULT_CHANNEL}"
+    details = []
+    if build_number:
+        details.append(f"build {build_number}")
+    if git_sha:
+        details.append(git_sha)
+    if details:
+        version += f" ({', '.join(details)})"
+    return version
 
 
 #: Current version of Retribution.
-VERSION = _build_version_string()
+VERSION = build_version_string(
+    ".".join(str(v) for v in (MAJOR_VERSION, MINOR_VERSION, MICRO_VERSION)),
+    CHANNEL,
+    BUILD_NUMBER,
+    GIT_SHA,
+)
 
 #: The latest version of the campaign format. Increment this version whenever all
 #: existing campaigns should be flagged as incompatible in the UI. We will still attempt

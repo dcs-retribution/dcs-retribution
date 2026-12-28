@@ -1,5 +1,11 @@
 name: Tests
-on: workflow_call
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: Commit to check (blank = the commit that triggered the run)
+        type: string
+        default: ""
 jobs:
   python-tests:
     name: Python tests
@@ -7,7 +13,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          submodules: true
+          ref: ${{ inputs.ref }}
 
       - name: Set up Python environment
         uses: ./.github/actions/setup-liberation-python
@@ -25,6 +31,8 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
 
       - name: Set up JS environment
         uses: ./.github/actions/setup-liberation-js
