@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QListView,
     QMenu,
+    QMessageBox,
     QPushButton,
     QVBoxLayout,
 )
@@ -58,7 +59,8 @@ class PendingTransfersList(QListView):
         index = self.indexAt(event.pos())
         if not index.isValid():
             return
-        if not self.transfer_model.transfer_at_index(index).player.is_blue:
+        transfer = self.transfer_model.transfer_at_index(index)
+        if not self.transfer_model._is_transfer_authorized(transfer):
             return
 
         menu = QMenu("Menu")
@@ -79,6 +81,7 @@ class PendingTransfersDialog(QDialog):
 
     def __init__(self, game_model: GameModel, parent=None) -> None:
         super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.transfer_model = game_model.transfer_model
 
         self.setMinimumSize(1000, 440)
@@ -89,6 +92,7 @@ class PendingTransfersDialog(QDialog):
         self.setLayout(layout)
 
         self.transfer_list = PendingTransfersList(self.transfer_model)
+        self.transfer_model.authorization_failed.connect(self.show_authorization_error)
         self.transfer_list.selectionModel().selectionChanged.connect(
             self.on_selection_changed
         )
@@ -111,10 +115,15 @@ class PendingTransfersDialog(QDialog):
         """Cancels the selected transfer order."""
         self.transfer_model.cancel_transfer_at_index(self.transfer_list.currentIndex())
 
+    def show_authorization_error(self, reason: str) -> None:
+        QMessageBox.warning(self, "Transfer not cancelled", reason)
+
     def can_cancel(self, index: QModelIndex) -> bool:
         if not index.isValid():
             return False
-        return self.transfer_model.transfer_at_index(index).player.is_blue
+        return self.transfer_model._is_transfer_authorized(
+            self.transfer_model.transfer_at_index(index)
+        )
 
     def on_selection_changed(
         self, selected: QItemSelection, _deselected: QItemSelection

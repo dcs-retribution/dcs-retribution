@@ -31,7 +31,7 @@ from game.theater.controlpoint import (
     Lha,
     OffMapSpawn,
 )
-from game.theater.presetlocation import PresetLocation
+from game.theater.presetlocation import ExactSitePreset, PresetLocation
 from game.utils import Distance, meters, feet, Heading
 
 if TYPE_CHECKING:
@@ -98,6 +98,10 @@ class MizCampaignLoader:
     }
 
     EWR_UNIT_TYPE = AirDefence.x_1L13_EWR.id
+
+    #: A vehicle group named with this prefix is an air-defense site drawn unit by
+    #: unit and generates exactly as drawn instead of from a stock layout.
+    EXACT_SITE_PREFIX = "FIXED"
 
     ARMOR_GROUP_UNIT_TYPE = Armor.M_1_Abrams.id
 
@@ -173,19 +177,30 @@ class MizCampaignLoader:
             if group.units[0].type == self.LHA_UNIT_TYPE:
                 yield group
 
+    def _vehicle_groups(self, *countries: Country) -> Iterator[VehicleGroup]:
+        """The countries' vehicle groups, less FIXED sites.
+
+        A FIXED group is only ever an air-defense site, whatever its first unit,
+        so no other kind of campaign object is read from it.
+        """
+        for country in countries:
+            for group in country.vehicle_group:
+                if not self.is_exact_site(group):
+                    yield group
+
     def fobs(self, blue: Player) -> Iterator[VehicleGroup]:
-        for group in self.country(blue).vehicle_group:
+        for group in self._vehicle_groups(self.country(blue)):
             if group.units[0].type == self.FOB_UNIT_TYPE:
                 yield group
 
     def invisible_fobs(self, blue: Player) -> Iterator[VehicleGroup]:
-        for group in self.country(blue).vehicle_group:
+        for group in self._vehicle_groups(self.country(blue)):
             if group.units[0].type == self.INVISIBLE_FOB_UNIT_TYPE:
                 yield group
 
     @property
     def neutral_fobs(self) -> Iterator[VehicleGroup]:
-        for group in self.red.vehicle_group:
+        for group in self._vehicle_groups(self.red):
             if group.units[0].type == self.NEUTRAL_FOB_UNIT_TYPE:
                 yield group
 
@@ -203,49 +218,64 @@ class MizCampaignLoader:
 
     @property
     def missile_sites(self) -> Iterator[VehicleGroup]:
-        for group in self.red.vehicle_group:
+        for group in self._vehicle_groups(self.red):
             if group.units[0].type == self.MISSILE_SITE_UNIT_TYPE:
                 yield group
 
     @property
     def coastal_defenses(self) -> Iterator[VehicleGroup]:
-        for group in self.red.vehicle_group:
+        for group in self._vehicle_groups(self.red):
             if group.units[0].type == self.COASTAL_DEFENSE_UNIT_TYPE:
+                yield group
+
+    @classmethod
+    def is_exact_site(cls, group: VehicleGroup) -> bool:
+        name = group.name.upper()
+        if not name.startswith(cls.EXACT_SITE_PREFIX):
+            return False
+        rest = name[len(cls.EXACT_SITE_PREFIX) :]
+        # "FIXED SA-6" or "FIXED-1", never a name that merely starts with the word.
+        return not rest or not rest[0].isalnum()
+
+    @property
+    def exact_air_defenses(self) -> Iterator[VehicleGroup]:
+        for group in itertools.chain(self.blue.vehicle_group, self.red.vehicle_group):
+            if self.is_exact_site(group):
                 yield group
 
     @property
     def long_range_sams(self) -> Iterator[VehicleGroup]:
-        for group in self.red.vehicle_group:
+        for group in self._vehicle_groups(self.red):
             if group.units[0].type in self.LONG_RANGE_SAM_UNIT_TYPES:
                 yield group
 
     @property
     def medium_range_sams(self) -> Iterator[VehicleGroup]:
-        for group in self.red.vehicle_group:
+        for group in self._vehicle_groups(self.red):
             if group.units[0].type in self.MEDIUM_RANGE_SAM_UNIT_TYPES:
                 yield group
 
     @property
     def short_range_sams(self) -> Iterator[VehicleGroup]:
-        for group in self.red.vehicle_group:
+        for group in self._vehicle_groups(self.red):
             if group.units[0].type in self.SHORT_RANGE_SAM_UNIT_TYPES:
                 yield group
 
     @property
     def aaa(self) -> Iterator[VehicleGroup]:
-        for group in itertools.chain(self.blue.vehicle_group, self.red.vehicle_group):
+        for group in self._vehicle_groups(self.blue, self.red):
             if group.units[0].type in self.AAA_UNIT_TYPES:
                 yield group
 
     @property
     def ewrs(self) -> Iterator[VehicleGroup]:
-        for group in self.red.vehicle_group:
+        for group in self._vehicle_groups(self.red):
             if group.units[0].type in self.EWR_UNIT_TYPE:
                 yield group
 
     @property
     def armor_groups(self) -> Iterator[VehicleGroup]:
-        for group in itertools.chain(self.blue.vehicle_group, self.red.vehicle_group):
+        for group in self._vehicle_groups(self.blue, self.red):
             if group.units[0].type in self.ARMOR_GROUP_UNIT_TYPE:
                 yield group
 
@@ -383,7 +413,7 @@ class MizCampaignLoader:
 
     @property
     def front_line_path_groups(self) -> Iterator[VehicleGroup]:
-        for group in self.country(blue=Player.BLUE).vehicle_group:
+        for group in self._vehicle_groups(self.country(blue=Player.BLUE)):
             if group.units[0].type == self.FRONT_LINE_UNIT_TYPE:
                 yield group
 
@@ -413,7 +443,7 @@ class MizCampaignLoader:
 
     @property
     def cp_convoy_spawns(self) -> Iterator[VehicleGroup]:
-        for group in self.country(blue=Player.BLUE).vehicle_group:
+        for group in self._vehicle_groups(self.country(blue=Player.BLUE)):
             if group.units[0].type == self.CP_CONVOY_SPAWN_TYPE:
                 yield group
 
@@ -643,6 +673,12 @@ class MizCampaignLoader:
             closest, distance = self.objective_info(group)
             closest.preset_locations.short_range_sams.append(
                 PresetLocation.from_group(group)
+            )
+
+        for group in self.exact_air_defenses:
+            closest, distance = self.objective_info(group)
+            closest.preset_locations.exact_air_defenses.append(
+                ExactSitePreset.from_vehicle_group(group)
             )
 
         for group in self.aaa:

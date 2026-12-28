@@ -42,6 +42,7 @@ class MigrationUnpickler(pickle.Unpickler):
             self._handle_weather_classes,
             self._handle_ch_russian_assets,
             self._handle_ch_usa_assets,
+            self._handle_ch_ukraine_assets,
             self._handle_su30,
             self._handle_misc,
         ]
@@ -251,6 +252,27 @@ class MigrationUnpickler(pickle.Unpickler):
         # The B-21 has no native DCS equivalent -> a rename within the mod.
         if name == "B_21":
             return getattr(usamilitaryassetspack, "CH_B_21", None)
+        return None
+
+    def _handle_ch_ukraine_assets(self, module: str, name: str) -> Any:
+        """Ukraine pack 2.0.0: the mod renamed the BTR-4, Su-24MU and MiG-29MU2 with
+        its CH_ prefix, and ED shipped the T-64BV and T-84 Oplot-M as native CHAP units."""
+        if module != "pydcs_extensions.ukrainemilitaryassetspack.ukrainemilitaryassetspack":
+            return None
+        from dcs.vehicles import Armor
+
+        native = {
+            "CH_T64BV": Armor.CHAP_T64BV,
+            "T84_OplotM": Armor.CHAP_T84OplotM,
+        }
+        if name in native:
+            return native[name]
+        if name in ("BTR_4", "Su_24MU", "MiG_29MU2"):
+            from pydcs_extensions.ukrainemilitaryassetspack import (
+                ukrainemilitaryassetspack,
+            )
+
+            return getattr(ukrainemilitaryassetspack, "CH_" + name, None)
         return None
 
     def _handle_su30(self, module: str, name: str) -> Any:

@@ -15,7 +15,7 @@ role: Fighter-Bomber
 max_range: 100
 gunfighter: true
 variants:
-  F-104G Starfighter: {}
+  "[VSN] F-104G Starfighter": {}
 tasks:
   Anti-ship: 150
   BAI: 140

@@ -44,6 +44,17 @@ class Loadout:
         # Ensure pylon_settings exists for backwards compatibility
         if "pylon_settings" not in state:
             state["pylon_settings"] = {}
+        # Drop weapons that no longer exist (e.g. removed by a mod update), since
+        # they can't be equipped.
+        pylons = state.get("pylons", {})
+        for number, weapon in list(pylons.items()):
+            if weapon is not None and not weapon.is_known:
+                logging.warning(
+                    f"Removing unknown weapon {weapon.clsid} from pylon {number} of "
+                    f"loadout {state.get('name')}"
+                )
+                del pylons[number]
+                state["pylon_settings"].pop(number, None)
         self.__dict__.update(state)
 
     def derive_custom(self, name: str) -> Loadout:
@@ -226,6 +237,12 @@ class Loadout:
     @staticmethod
     def valid_payload(pylons: Dict[int, Dict[str, str]]) -> bool:
         for p in pylons.values():
+            # An empty pylon is a pylon carrying nothing, not an unknown store.
+            # Treating it as invalid threw away whole payloads: the Tornado IDS
+            # "STRIKE" fit leaves stations 5-8 free, so the aircraft was planned
+            # with no loadout at all rather than with its GBU-16s.
+            if not p["CLSID"]:
+                continue
             if Weapon.with_clsid(p["CLSID"]) is None:
                 return False
         return True

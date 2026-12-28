@@ -1,0 +1,32 @@
+description:
+  The Lockheed F-104G Starfighter is a single-engine, supersonic interceptor developed
+  into a multi-role fighter-bomber for NATO air forces. Built under license in Europe,
+  the F-104G added a strengthened airframe, NASARR radar and ground-attack capability,
+  and became the backbone of several European air forces through the Cold War.
+introduced: 1960
+manufacturer: Lockheed
+origin: USA
+price: 10
+role: Fighter-Bomber
+max_range: 350
+radios:
+  intra_flight: ARC-552
+  inter_flight: ARC-552
+  channels:
+    type: common
+    namer: single
+    intra_flight_radio_index: 1
+    inter_flight_radio_index: 1
+variants:
+  F-104G Starfighter: {}
+tasks:
+  BAI: 300
+  BARCAP: 300
+  CAS: 280
+  Escort: 300
+  Fighter sweep: 300
+  Intercept: 320
+  OCA/Aircraft: 280
+  OCA/Runway: 280
+  Strike: 280
+  TARCAP: 300
