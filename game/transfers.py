@@ -205,6 +205,13 @@ class TransferOrder:
         return self.destination == self.position or not self.size
 
     def disband_at(self, location: ControlPoint) -> None:
+        if not location.is_friendly(self.player):
+            logging.info(
+                f"Cannot disband units at {location}: it is not friendly to "
+                f"{self.player}. Units were destroyed during transfer."
+            )
+            self.kill_all()
+            return
         logging.info(f"Units halting at {location}.")
         location.base.commission_units(self.units)
         self.units.clear()
@@ -350,7 +357,7 @@ class AirliftPlanner:
 
         home = airfield.position
         pickup = self.transfer.position.position
-        drop_off = self.transfer.position.position
+        drop_off = self.next_stop.position
         if meters(home.distance_to_point(pickup)) > self.HELO_MAX_RANGE:
             return False
 
@@ -443,11 +450,11 @@ class MultiGroupTransport(MissionTarget, Transport):
         self.transfers: List[TransferOrder] = []
 
     def is_friendly(self, to_player: Player) -> bool:
-        if self.origin.captured == to_player:
-            return True
-        return False
+        return self.player_owned == to_player
 
     def add_units(self, transfer: TransferOrder) -> None:
+        if self.transfers and transfer.player is not self.player_owned:
+            raise ValueError("Transport ownership does not match transfer's player")
         self.transfers.append(transfer)
         transfer.transport = self
 
@@ -493,7 +500,9 @@ class MultiGroupTransport(MissionTarget, Transport):
 
     @property
     def player_owned(self) -> Player:
-        return self.origin.captured
+        if not self.transfers:
+            raise RuntimeError("Transport has no transfers")
+        return self.transfers[0].player
 
     def find_escape_route(self) -> Optional[ControlPoint]:
         raise NotImplementedError
@@ -503,7 +512,7 @@ class MultiGroupTransport(MissionTarget, Transport):
 
     @property
     def coalition(self) -> Coalition:
-        return self.origin.coalition
+        return self.origin.coalition.game.coalition_for(self.player_owned)
 
 
 class Convoy(MultiGroupTransport):
@@ -663,7 +672,7 @@ class PendingTransfers:
         return self.pending_transfers.index(transfer)
 
     def network_for(self, control_point: ControlPoint) -> TransitNetwork:
-        return self.game.transit_network_for(control_point.captured)
+        return self.game.transit_network_for(self.player)
 
     def arrange_transport(
         self, transfer: TransferOrder, now: datetime, events: GameUpdateEvents
