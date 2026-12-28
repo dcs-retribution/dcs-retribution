@@ -16,11 +16,21 @@ import pytest
 import yaml
 
 from game import persistency
+from game.armedforces.forcegroup import ForceGroup
 from game.dcs.groundunittype import GroundUnitType
 from game.dcs.shipunittype import ShipUnitType
 from game.layout import LAYOUTS
 
 PRESETS = sorted(Path("resources/groups").glob("*.yaml"))
+
+# Known gaps, left as they are for now. Anything else must place every unit.
+KNOWN_UNPLACED = {
+    # The RBS-90 launcher is not in the layout the preset uses.
+    "RBS-90.yaml": {"RBS-90"},
+    # 8_Launcher_Circle.miz has no Engagement Station or Generator group, so the
+    # layout loader drops those two (optional) slots.
+    "SAMPT.yaml": {"SAMPT_ME", "SAMPT_MGE"},
+}
 
 
 @pytest.fixture(autouse=True)
@@ -55,3 +65,28 @@ def test_preset_units_and_layouts_exist(preset: Path) -> None:
             LAYOUTS.by_name(layout)
         except KeyError:
             pytest.fail(f"{preset.name} references unknown layout {layout!r}")
+
+
+@pytest.mark.parametrize("preset", PRESETS, ids=lambda p: p.stem)
+def test_preset_units_fit_a_layout_slot(preset: Path) -> None:
+    """A unit no layout slot accepts is never placed, so the site generates without it.
+
+    Slots list DCS unit ids, so a preset can name only valid units and still come out
+    empty if its layout was never taught those ids.
+    """
+    group = ForceGroup.from_preset_group(
+        yaml.safe_load(preset.read_text("utf-8"))["name"]
+    )
+    placed = {
+        dcs_type
+        for layout in group.layouts
+        for unit_group in layout.all_unit_groups
+        for dcs_type in group.dcs_unit_types_for_group(unit_group)
+    }
+    unplaced = sorted(
+        u.dcs_unit_type.id
+        for u in group.units
+        if u.dcs_unit_type not in placed
+        and u.dcs_unit_type.id not in KNOWN_UNPLACED.get(preset.name, set())
+    )
+    assert not unplaced, f"{preset.name}: no layout slot takes {unplaced}"

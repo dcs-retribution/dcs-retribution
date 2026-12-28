@@ -579,9 +579,15 @@ class Faction:
             self.remove_preset("HQ-2")
             self.remove_preset("SA-2/S-75 V-759/5V23")
             self.remove_preset("SA-3/S-125 V-601P/5V27")
-            self.remove_vehicle("SAM SA-14 Strela-3 manpad")
-            self.remove_vehicle("SAM SA-24 Igla-S manpad")
-            self.remove_vehicle("Polyana-D4M1 C2 node")
+            self.remove_preset("SAMP/T")
+            # remove_vehicle matches the DCS unit id, not the display name.
+            self.remove_vehicle("SA-14 Strela-3 manpad")
+            self.remove_vehicle("SA-7 Strela-2 manpad")
+            self.remove_vehicle("SA-7b Strela-2M manpad")
+            self.remove_vehicle("polyana-d4m1 cp")
+        if not mod_settings.high_digit_sams:
+            # The Ultimate Compilation disables its SA-24 in favour of the stock Igla-S.
+            self.remove_vehicle("SA-24 Igla-S manpad")
         if not mod_settings.high_digit_sams_ultimate:
             # Only the Ultimate Compilation ships these.
             self.remove_preset("SA-21/S-400")
