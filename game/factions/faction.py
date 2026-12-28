@@ -564,8 +564,11 @@ class Faction:
             self.remove_vehicle("T64BV")
             self.remove_vehicle("T72M")
             self.remove_vehicle("KORNET")
-        # high digit sams
-        if not mod_settings.high_digit_sams:
+        # High Digit SAMs. Two separate mods that cannot be installed together (the
+        # wizard enforces that), so a site both builds provide survives while EITHER
+        # is selected, and the build-specific ones only while THAT one is.
+        any_hds = mod_settings.high_digit_sams or mod_settings.high_digit_sams_ultimate
+        if not any_hds:
             self.remove_preset("SA-10B/S-300PS")
             self.remove_preset("SA-12/S-300V")
             self.remove_preset("SA-20/S-300PMU-1")
@@ -576,9 +579,22 @@ class Faction:
             self.remove_preset("HQ-2")
             self.remove_preset("SA-2/S-75 V-759/5V23")
             self.remove_preset("SA-3/S-125 V-601P/5V27")
-            self.remove_vehicle("SAM SA-14 Strela-3 manpad")
-            self.remove_vehicle("SAM SA-24 Igla-S manpad")
-            self.remove_vehicle("Polyana-D4M1 C2 node")
+            self.remove_preset("SAMP/T")
+            # remove_vehicle matches the DCS unit id, not the display name.
+            self.remove_vehicle("SA-14 Strela-3 manpad")
+            self.remove_vehicle("SA-7 Strela-2 manpad")
+            self.remove_vehicle("SA-7b Strela-2M manpad")
+            self.remove_vehicle("polyana-d4m1 cp")
+        if not mod_settings.high_digit_sams:
+            # The Ultimate Compilation disables its SA-24 in favour of the stock Igla-S.
+            self.remove_vehicle("SA-24 Igla-S manpad")
+        if not mod_settings.high_digit_sams_ultimate:
+            # Only the Ultimate Compilation ships these.
+            self.remove_preset("SA-21/S-400")
+            self.remove_preset("SA-23B/S-300V4")
+            self.remove_preset("SA-10A/S-300PT")
+            self.remove_preset("Pantsir-SM SHORAD")
+            self.remove_preset("ZU-23 Technicals (ERO)")
         # CJS FA-18E/F/G Super Hornet Mod
         if not mod_settings.fa_18efg:
             self.remove_aircraft("FA-18E")
