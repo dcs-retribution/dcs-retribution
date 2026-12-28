@@ -535,3 +535,36 @@ def test_split_transfer_stays_at_current_position() -> None:
     split = pending.split_transfer(transfer, 2)
 
     assert split.position is stop
+
+
+@pytest.mark.parametrize(
+    "player, cheat, automate_blue, automate_opfor, expected",
+    [
+        (Player.BLUE, True, True, False, True),
+        (Player.BLUE, True, False, True, False),
+        (Player.RED, False, True, False, True),
+        (Player.RED, True, True, True, True),
+        (Player.RED, True, True, False, False),
+    ],
+)
+def test_front_line_stance_automation_respects_opfor_setting(
+    player: Player,
+    cheat: bool,
+    automate_blue: bool,
+    automate_opfor: bool,
+    expected: bool,
+) -> None:
+    from game.commander.tasks.frontlinestancetask import FrontLineStanceTask
+
+    state = SimpleNamespace(
+        context=SimpleNamespace(
+            coalition=SimpleNamespace(player=player),
+            settings=SimpleNamespace(
+                enable_enemy_buy_sell=cheat,
+                automate_front_line_stance=automate_blue,
+                automate_opfor_front_line_stance=automate_opfor,
+            ),
+        )
+    )
+
+    assert FrontLineStanceTask.management_allowed(cast(Any, state)) is expected

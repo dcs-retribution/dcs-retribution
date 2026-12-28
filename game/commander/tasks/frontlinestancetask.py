@@ -26,10 +26,13 @@ class FrontLineStanceTask(TheaterCommanderTask, ABC):
 
     @staticmethod
     def management_allowed(state: TheaterState) -> bool:
-        return (
-            not state.context.coalition.player.is_blue
-            or state.context.settings.automate_front_line_stance
-        )
+        settings = state.context.settings
+        player = state.context.coalition.player
+        if player.is_blue:
+            return settings.automate_front_line_stance
+        if player.is_red and settings.enable_enemy_buy_sell:
+            return settings.automate_opfor_front_line_stance
+        return True
 
     def better_stance_already_set(self, state: TheaterState) -> bool:
         current_stance = state.front_line_stances[self.front_line]
