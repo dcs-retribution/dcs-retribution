@@ -204,7 +204,8 @@ local function setup(heli_names)
                 }
                 local group = {
                     name = copy.name,
-                    isExist = function()
+                    -- A MOOSE GROUP: it has no isExist, unlike a DCS group.
+                    IsAlive = function()
                         return true
                     end,
                     Destroy = function()

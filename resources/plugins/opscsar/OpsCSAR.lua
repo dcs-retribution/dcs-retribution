@@ -773,7 +773,7 @@ local function opscsar_main()
 
         local ejection_touchdown_events = {}
         function ejection_touchdown_events:onEvent(event)
-            pcall(function()
+            local ok, err = pcall(function()
                 if event == nil or event.initiator == nil then
                     return
                 end
@@ -888,7 +888,7 @@ local function opscsar_main()
                             pilot.originalUnit == best_name
                             and pilot.alive ~= false
                             and pilot.group ~= nil
-                            and pilot.group:isExist()
+                            and pilot.group:IsAlive()
                         then
                             entry = pilot
                         end
@@ -924,6 +924,9 @@ local function opscsar_main()
                     my:_RemoveNameFromDownedPilots(entry.name)
                 end
             end)
+            if not ok then
+                opscsar_warn("Ejection tracking failed: " .. tostring(err))
+            end
         end
         world.addEventHandler(ejection_touchdown_events)
 

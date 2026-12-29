@@ -163,7 +163,8 @@ local function setup(ai_pilots)
                 copy.name = string.format("Pilot %.2fkHz-%d", frequency / 1000, self.downedpilotcounter)
                 local group = {
                     name = copy.name,
-                    isExist = function()
+                    -- A MOOSE GROUP: it has no isExist, unlike a DCS group.
+                    IsAlive = function()
                         return true
                     end,
                     Destroy = function() end,
