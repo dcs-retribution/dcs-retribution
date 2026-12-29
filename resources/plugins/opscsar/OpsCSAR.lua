@@ -482,9 +482,24 @@ local function opscsar_main()
         -- Mission generation knows which campaign pilot flies each unit, so
         -- pass that name as the mayday identity and force it as the F10 list
         -- description. Neither is a tracking key (Ops.CSAR keys survivors by
-        -- group name), so this only changes what is announced. Unknown
-        -- aircraft keep MOOSE's own identification as the fallback, and human
+        -- group name), so this only changes what is announced. An aircraft
+        -- without a known pilot is listed by its aircraft/slot, and human
         -- ejectees keep the player-name path untouched.
+        --
+        -- A flight's unit names carry the package target ("Downed pilot:
+        -- <pilot> (<aircraft>)...|<type>| Pilot #N"), which on a CSAR escort
+        -- reads as the person they were sent for. Keep the type and slot only.
+        local function aircraft_label(unit_name)
+            if unit_name:find("^Downed pilot: ") == nil then
+                return unit_name
+            end
+            local kind, slot = unit_name:match("|([^|]+)| ([^|]+)$")
+            if kind ~= nil then
+                return kind .. " " .. slot
+            end
+            return unit_name:match("|([^|]+)|$") or unit_name
+        end
+
         local add_csar = my._AddCsar
         function my:_AddCsar(
             coalition_side,
@@ -498,9 +513,21 @@ local function opscsar_main()
             description,
             forcedesc
         )
+            -- Newer MOOSE builds track an AI survivor's player as "AI MIA"; that
+            -- comes back here when the survivor is moved to their touchdown point.
+            if player_name == "AI MIA" then
+                player_name = nil
+            end
             local identity = nil
             if (player_name == nil or player_name == "") and unit_name ~= nil then
                 identity = ai_pilot_names[unit_name]
+                if identity == nil and not forcedesc then
+                    -- Left to MOOSE this is the raw unit name, or "Pilot AI MIA"
+                    -- for every one of them in newer builds.
+                    local prefix = freq == 0 and "TIC - " or "AI Pilot of "
+                    description = prefix .. aircraft_label(unit_name)
+                    forcedesc = true
+                end
             end
             if identity == nil then
                 return add_csar(
@@ -530,6 +557,185 @@ local function opscsar_main()
                 identity, -- the F10 active list, forced over the aircraft text
                 true
             )
+        end
+
+        -- ------------------------------------------------------------------
+        -- Behaviour Retribution needs beyond stock Ops.CSAR. base/Moose.lua is
+        -- the unmodified upstream build and gets replaced wholesale on every
+        -- MOOSE update, so all of this overrides the instance instead.
+        -- ------------------------------------------------------------------
+
+        -- One F10 command set per crewed helicopter.
+        --
+        -- A Retribution flight is one DCS group holding every client slot.
+        -- Stock Ops.CSAR scans only each group's first alive unit, so with two
+        -- players in a flight the menu and the boarding loop (both driven by
+        -- csarUnits) act on a single aircraft and the other player can never
+        -- pick anybody up. Take every crewed unit instead, and keep the
+        -- bookkeeping per aircraft so a later joiner still gets commands.
+        --
+        -- The menu is shared by the whole DCS group, so each aircraft gets a
+        -- submenu named after it; a flat list would overflow DCS's ten entries
+        -- at the third helicopter. The name has to be unique in the group:
+        -- MOOSE hands back the existing entry when the text matches, which
+        -- would re-point the first aircraft's commands at the second. That
+        -- rules out _GetCustomCallSign, which answers with unit #1's callsign
+        -- for every aircraft.
+        function my:_AddMedevacMenuItem()
+            local crewed = {}
+            local by_group = {}
+            for _, group in pairs(self.allheligroupset:GetSetObjects()) do
+                for _, unit in pairs(group:GetUnits() or {}) do
+                    if unit:IsAlive() and unit:IsPlayer() then
+                        local unit_name = unit:GetName()
+                        crewed[unit_name] = unit_name
+                        by_group[group] = by_group[group] or {}
+                        table.insert(by_group[group], unit)
+                    end
+                end
+            end
+            self.csarUnits = crewed
+
+            for group, units in pairs(by_group) do
+                local group_name = group:GetName()
+                self.addedTo[group_name] = self.addedTo[group_name] or {}
+                -- unit name -> the name of its submenu
+                local labels = self.addedTo[group_name]
+                for _, unit in ipairs(units) do
+                    local unit_name = unit:GetName()
+                    if labels[unit_name] == nil then
+                        local label = tostring(unit:GetCallsign() or unit_name)
+                        for _, taken in pairs(labels) do
+                            if taken == label then
+                                label = unit_name
+                                break
+                            end
+                        end
+                        labels[unit_name] = label
+
+                        local root = MENU_GROUP:New(group, self.topmenuname or "CSAR")
+                        local submenu = MENU_GROUP:New(group, label, root)
+                        local last
+                        local function add(text, handler)
+                            last = MENU_GROUP_COMMAND:New(
+                                group,
+                                text,
+                                submenu,
+                                handler,
+                                self,
+                                unit_name
+                            )
+                        end
+                        add("List Active CSAR", self._DisplayActiveSAR)
+                        add("Check Onboard", self._CheckOnboard)
+                        add("Request Signal Flare", self._SignalFlare)
+                        add("Request Smoke", self._Reqsmoke)
+                        if self.AllowIRStrobe then
+                            add("Request IR Strobe", self._ReqIRStrobe)
+                        end
+                        if self.EnableMenuSmokeMASH and self._ReqsmokeMash then
+                            add("Smoke Closest MASH", self._ReqsmokeMash)
+                        end
+                        last:Refresh()
+                    end
+                end
+            end
+            return self
+        end
+
+        -- Announce "requests SAR" by the survivor's readable identity.
+        -- Stock Ops.CSAR reads out the name it tracks the survivor by: a group
+        -- name with an id fragment for pre-placed pilots, or the raw unit name
+        -- (which names the package target) for mid-mission ejectees. The
+        -- readable name is already on the tracking entry as desc. Only the
+        -- text changes; every lookup keeps using the tracking name.
+        local sar_call = nil
+        local display_to_all = my._DisplayToAllSAR
+        function my:_DisplayToAllSAR(message, ...)
+            if
+                sar_call ~= nil
+                and message:sub(1, #sar_call.tracking) == sar_call.tracking
+            then
+                message = sar_call.readable .. message:sub(#sar_call.tracking + 1)
+            end
+            return display_to_all(self, message, ...)
+        end
+
+        local init_sar_for_pilot = my._InitSARForPilot
+        function my:_InitSARForPilot(downed_group, group_name, ...)
+            -- Newer MOOSE builds keep the entries in a queue behind this getter.
+            local pilots = self.GetDownedPilots and self:GetDownedPilots()
+                or self.downedPilots
+            for _, pilot in pairs(pilots) do
+                if pilot.group == downed_group and (pilot.desc or "") ~= "" then
+                    sar_call = {
+                        tracking = tostring(group_name) .. " ",
+                        readable = pilot.desc .. " ",
+                    }
+                    break
+                end
+            end
+            local ok, result =
+                pcall(init_sar_for_pilot, self, downed_group, group_name, ...)
+            sar_call = nil
+            if not ok then
+                error(result, 0)
+            end
+            return result
+        end
+
+        -- With bearing/range coordinates the position text already ends in the
+        -- range from the helicopter, and stock Ops.CSAR appends the same range
+        -- again. Drop the appended one, and only then: with any other format
+        -- it is the only range shown.
+        local strip_ranges = false
+        local display_to_sar = my._DisplayMessageToSAR
+        function my:_DisplayMessageToSAR(unit, text, ...)
+            if strip_ranges then
+                text = (text .. "\n"):gsub(" %- [%d%.]+[nk]m \n", "\n"):sub(1, -2)
+            end
+            return display_to_sar(self, unit, text, ...)
+        end
+
+        local display_active_sar = my._DisplayActiveSAR
+        function my:_DisplayActiveSAR(unit_name)
+            local heli = self:_GetSARHeli(unit_name)
+            local player = heli and heli:GetPlayerName()
+            if player then
+                local settings = _DATABASE:GetPlayerSettings(player) or _SETTINGS
+                strip_ranges = settings ~= nil and settings:IsA2G_BR()
+            end
+            local ok, result = pcall(display_active_sar, self, unit_name)
+            strip_ranges = false
+            if not ok then
+                error(result, 0)
+            end
+            return result
+        end
+
+        -- DCS reports walking out of a parked helicopter as an ejection whose
+        -- target is not the aircraft the player left. Stock Ops.CSAR puts the
+        -- survivor at that target (seen 125 km away), so hide it for an
+        -- aircraft on the ground and it uses the aircraft's own position.
+        -- Airborne ejections keep the target. The event table is shared with
+        -- every other MOOSE handler, so mask the field rather than change it.
+        local event_handler = my._EventHandler
+        function my:_EventHandler(event_data)
+            if
+                event_data ~= nil
+                and event_data.id == EVENTS.Ejection
+                and event_data.IniDCSUnit
+            then
+                local ok, grounded = pcall(function()
+                    return event_data.IniDCSUnit:isExist()
+                        and not event_data.IniDCSUnit:inAir()
+                end)
+                if ok and grounded then
+                    event_data =
+                        setmetatable({ TgtDCSUnit = false }, { __index = event_data })
+                end
+            end
+            return event_handler(self, event_data)
         end
 
         -- ------------------------------------------------------------------

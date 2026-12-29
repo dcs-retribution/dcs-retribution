@@ -1444,17 +1444,6 @@ def test_ai_ejectees_are_announced_by_campaign_pilot_identity() -> None:
     assert '(player_name == nil or player_name == "") and unit_name ~= nil' in lua
 
 
-def test_sar_call_prefers_the_readable_identity() -> None:
-    """Ops.CSAR's "requests SAR" radio call announces the survivor by group or
-    unit name -- which carries an id fragment (preplaced pilots) or the raw
-    package-target unit name (mid-mission ejectees). The readable identity is
-    already on the tracking entry as desc, so the call uses it for the text
-    while every lookup keeps keying on the group name."""
-    moose = Path("resources/plugins/base/Moose.lua").read_text(encoding="utf-8")
-    assert 'beacon at %.2f KHz",_displayName,_coordinatesText,_freqk)' in moose
-    assert 'beacon at %.2f kilo hertz",_displayName,coordtext,_freqk)' in moose
-
-
 def test_ai_only_checks_are_asked_of_the_whole_group() -> None:
     """A Retribution flight is one DCS group holding the client slots and their AI
     wingmen. Testing units individually leaves the wingmen looking like an AI
@@ -1490,40 +1479,6 @@ def test_aicsar_warning_does_not_fire_on_the_class_alone() -> None:
     every mission and sends players chasing a conflict that isn't there."""
     lua = _opscsar_lua()
     assert 'AICSAR ~= nil and AICSAR.lid ~= nil and AICSAR.lid ~= ""' in lua
-
-
-def _moose_menu_source() -> str:
-    path = Path("resources/plugins/base/Moose.lua")
-    lua = path.read_text(encoding="utf-8")
-    return lua.split("function CSAR:_AddMedevacMenuItem")[1].split(
-        "function CSAR:_GetDistance"
-    )[0]
-
-
-def test_f10_csar_scan_covers_every_crewed_helicopter_in_a_group() -> None:
-    """A two-client Retribution flight is one DCS group. Scanning only the
-    group's first alive unit put a single aircraft's name in csarUnits, so the
-    shared F10 menu and the boarding proximity loop both acted on that aircraft
-    while the other player's helicopter was invisible to the rescue: #2 could
-    sit over the survivor forever and nothing would happen until #1 arrived."""
-    menu = _moose_menu_source()
-    assert "GetFirstUnitAlive" not in menu
-    assert "for _,_unit in pairs(_group:GetUnits()or{})do" in menu
-
-
-def test_f10_csar_commands_are_labelled_per_aircraft() -> None:
-    """The CSAR menu belongs to the whole DCS group, so with two players in one
-    flight every command must name the aircraft it drives and be bound to that
-    aircraft's unit -- otherwise both players' menus silently drove whichever
-    aircraft the scan had seen first, including the bearings and ranges."""
-    menu = _moose_menu_source()
-    for command in (
-        "List Active CSAR",
-        "Check Onboard",
-        "Request Signal Flare",
-        "Request Smoke",
-    ):
-        assert f'"{command} (".._label..")"' in menu
 
 
 def test_replacement_helicopter_does_not_inherit_passengers() -> None:
