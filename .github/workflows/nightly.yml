@@ -1,0 +1,176 @@
+name: Nightly
+
+# Builds dev once a night if it changed since the last nightly, and publishes it to the
+# rolling `nightly` prerelease: https://github.com/dcs-retribution/dcs-retribution/releases/tag/nightly
+# Release downloads need no GitHub login, unlike Actions artifacts.
+
+on:
+  schedule:
+    # 03:17 UTC, off the top of the hour when scheduled runs queue up.
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Build even if dev hasn't changed since the last nightly
+        type: boolean
+        default: false
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check for changes
+    # Forks only build nightlies when dispatched by hand.
+    if: github.repository == 'dcs-retribution/dcs-retribution' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.check.outputs.build }}
+      previous: ${{ steps.check.outputs.previous }}
+    steps:
+      - name: Compare dev with the last nightly
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          default_branch=$(gh api "repos/$GITHUB_REPOSITORY" --jq .default_branch)
+          if [ "$GITHUB_REF" != "refs/heads/$default_branch" ]; then
+            echo "::error::Nightlies are built from $default_branch only, not $GITHUB_REF."
+            exit 1
+          fi
+          # Only a 404 means there's no nightly yet; fail on any other API error.
+          if ! previous=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/nightly" --jq .object.sha 2> api-error.txt); then
+            if grep -q "HTTP 404" api-error.txt; then
+              previous=""
+            else
+              cat api-error.txt >&2
+              exit 1
+            fi
+          fi
+          echo "previous=$previous" >> "$GITHUB_OUTPUT"
+          # The tag moves last when publishing, so it only matches dev once a nightly is
+          # fully published. Also rebuild if the release somehow has no zip.
+          assets=$(gh release view nightly --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets | length' 2> /dev/null || echo 0)
+          if [ "$previous" = "$GITHUB_SHA" ] && [ "$assets" != "0" ] && [ "$FORCE" != "true" ]; then
+            echo "build=false" >> "$GITHUB_OUTPUT"
+            echo "No changes on $default_branch since the last nightly (${previous:0:8}). Nothing to build." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  lint:
+    needs: [check]
+    if: needs.check.outputs.build == 'true'
+    uses: ./.github/workflows/lint.yml
+    with:
+      ref: ${{ github.sha }}
+
+  test:
+    needs: [check]
+    if: needs.check.outputs.build == 'true'
+    uses: ./.github/workflows/test.yml
+    with:
+      ref: ${{ github.sha }}
+
+  package:
+    needs: [check]
+    if: needs.check.outputs.build == 'true'
+    uses: ./.github/workflows/package.yml
+    with:
+      ref: ${{ github.sha }}
+      channel: nightly
+
+  publish:
+    name: Publish nightly
+    needs: [check, lint, test, package]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      # An optional PAT or app token for when GITHUB_TOKEN may not move refs past
+      # workflow changes. See docs/dev/releasing.md.
+      GH_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
+      GH_REPO: ${{ github.repository }}
+      PREVIOUS: ${{ needs.check.outputs.previous }}
+      BUILD: ${{ needs.package.outputs.build-number }}
+      VERSION: ${{ needs.package.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          filter: blob:none
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: dcs-retribution
+
+      - name: Write release notes
+        run: |
+          {
+            echo "Nightly build of \`dev\`: **v$VERSION**, built $(date -u +%Y-%m-%d)."
+            echo
+            echo "Untested development build. Back up your saves first: a save opened in a newer build may not load in an older one."
+            echo "When reporting a bug, include the version from the window title."
+            echo
+            echo "This page always has the latest nightly. Download \`dcs-retribution.nightly-$BUILD.zip\` below."
+            if [ -n "$PREVIOUS" ] && git cat-file -e "$PREVIOUS^{commit}" 2>/dev/null; then
+              changes=$(git log --no-merges --format='* %s (%h)' "$PREVIOUS..$GITHUB_SHA")
+              echo
+              echo "## Changes since the previous nightly"
+              echo
+              echo "${changes:-No new commits: this is a rebuild of the previous nightly.}"
+              echo
+              echo "[Full diff](https://github.com/$GH_REPO/compare/$PREVIOUS...$GITHUB_SHA)"
+            fi
+          } > notes.md
+          cat notes.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish to the nightly release
+        run: |
+          asset="dcs-retribution.nightly-$BUILD.zip"
+          mv dcs-retribution.zip "$asset"
+          title="Nightly build $BUILD"
+
+          if gh release view nightly > /dev/null 2>&1; then
+            # Edit rather than recreate, so watchers aren't notified every night.
+            # Upload before deleting, so there is always something to download.
+            gh release upload nightly "$asset" --clobber
+            gh release edit nightly --title "$title" --notes-file notes.md --prerelease
+            gh release view nightly --json assets --jq '.assets[].name' \
+              | { grep -vxF "$asset" || true; } \
+              | while read -r old; do gh release delete-asset nightly "$old" --yes; done
+            # Move the tag last: until it points here, the next run sees dev as changed
+            # and retries, so a failure above doesn't leave a stale nightly in place.
+            if [ -n "$PREVIOUS" ]; then
+              gh api -X PATCH "repos/$GH_REPO/git/refs/tags/nightly" -f sha="$GITHUB_SHA" -F force=true > /dev/null
+            else
+              gh api -X POST "repos/$GH_REPO/git/refs" -f ref=refs/tags/nightly -f sha="$GITHUB_SHA" > /dev/null
+            fi
+          else
+            # First nightly, or the release was deleted. `create` makes the tag at
+            # --target, but would keep an existing tag where it is, so move that first.
+            # If creating then fails, the check's asset count still triggers a rebuild.
+            if [ -n "$PREVIOUS" ]; then
+              gh api -X PATCH "repos/$GH_REPO/git/refs/tags/nightly" -f sha="$GITHUB_SHA" -F force=true > /dev/null
+            fi
+            gh release create nightly "$asset" --target "$GITHUB_SHA" --prerelease --latest=false \
+              --title "$title" --notes-file notes.md
+          fi
+
+      - name: Send status to Discord
+        # Best effort: a webhook failure shouldn't fail the run and skip later jobs.
+        continue-on-error: true
+        if: github.repository == 'dcs-retribution/dcs-retribution'
+        uses: stegzilla/discord-notify@v2
+        with:
+          webhook_url: ${{ secrets.discord_webhook_alphas }}
+          title: "Nightly build #${{ needs.package.outputs.build-number }} available!"
+          message: "**Version:** v${{ needs.package.outputs.version }}\n**Download (no login needed):**\nhttps://github.com/${{ github.repository }}/releases/tag/nightly"
+          include_image: true
+          avatar_url: https://github.githubassets.com/images/modules/logos_page/GitHub-Mark.png
+          username: GitHub Build Notifier

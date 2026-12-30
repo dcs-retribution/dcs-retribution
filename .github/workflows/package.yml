@@ -1,0 +1,85 @@
+name: Package
+
+# Builds the Windows package for one commit and uploads it as the `dcs-retribution`
+# artifact (dist/dcs-retribution.zip). Callers that publish rename the zip.
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: Commit to build (blank = the commit that triggered the run)
+        type: string
+        default: ""
+      channel:
+        description: preview, nightly, beta.N or release (see game/version.py)
+        type: string
+        required: true
+    outputs:
+      build-number:
+        description: Commit count of the built commit, shown in the window title
+        value: ${{ jobs.package.outputs.build-number }}
+      git-sha:
+        description: Short hash of the built commit
+        value: ${{ jobs.package.outputs.git-sha }}
+      version:
+        description: The full version string, e.g. 1.6.0-nightly (build 6191, 8885507b)
+        value: ${{ jobs.package.outputs.version }}
+
+jobs:
+  package:
+    name: Package (${{ inputs.channel }})
+    runs-on: windows-latest
+    outputs:
+      build-number: ${{ steps.stamp.outputs.build-number }}
+      git-sha: ${{ steps.stamp.outputs.git-sha }}
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          # All commits but no old file contents: enough for `git rev-list --count`.
+          fetch-depth: 0
+          filter: blob:none
+
+      - name: Set up Python environment
+        uses: ./.github/actions/setup-liberation-python
+
+      - name: Set up JS environment
+        uses: ./.github/actions/setup-liberation-js
+
+      # Kept inline rather than in a composite action: local actions load from the
+      # checked-out ref, and older test branches wouldn't have a new one.
+      - name: Stamp build identity
+        id: stamp
+        shell: bash
+        env:
+          CHANNEL: ${{ inputs.channel }}
+        run: |
+          build=$(git rev-list --count HEAD)
+          sha=$(git rev-parse --short=8 HEAD)
+          printf '%s\n' "$build" > resources/buildnumber
+          printf '%s\n' "$sha" > resources/gitsha
+          printf '%s\n' "$CHANNEL" > resources/channel
+          # Older game/version.py only drops "-preview" when this file exists.
+          if [ "$CHANNEL" = "release" ]; then touch resources/final; fi
+          echo "build-number=$build" >> "$GITHUB_OUTPUT"
+          echo "git-sha=$sha" >> "$GITHUB_OUTPUT"
+
+      - name: Read version
+        id: version
+        shell: bash
+        run: |
+          version=$(python -c "import runpy; print(runpy.run_path('game/version.py')['VERSION'])")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Packaged **DCS Retribution v$version**" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Build app
+        uses: ./.github/actions/build-app
+
+      - name: Create archive
+        run: Compress-Archive -Path .\dist\dcs-retribution\ -DestinationPath dist\dcs-retribution.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dcs-retribution
+          path: dist/dcs-retribution.zip

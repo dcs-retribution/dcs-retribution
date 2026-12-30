@@ -1,84 +1,188 @@
-name: Release Pipeline
+name: Release
+
+# Promotes a beta to the vX.Y.Z release, rebuilding the exact commit the beta was
+# built from (same build number). See docs/dev/releasing.md.
 
 on:
-  push:
-    tags: ["*"]
+  workflow_dispatch:
+    inputs:
+      beta:
+        description: Beta to promote, e.g. v1.6.0-beta.3 (blank = the newest beta that isn't released yet)
+        type: string
+        default: ""
+
+concurrency:
+  group: release-train
+  cancel-in-progress: false
+
+permissions:
+  contents: read
 
 jobs:
-  lint:
-    uses: ./.github/workflows/lint.yml
-
-  test:
-    uses: ./.github/workflows/test.yml
-
-  build:
-    runs-on: windows-latest
+  prepare:
+    name: Resolve release
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.plan.outputs.sha }}
+      beta: ${{ steps.plan.outputs.beta }}
+      version: ${{ steps.plan.outputs.version }}
+      latest: ${{ steps.plan.outputs.latest }}
     steps:
       - uses: actions/checkout@v4
         with:
-          submodules: true
+          fetch-depth: 0
+          filter: blob:none
 
-      - name: Set up Python environment
-        uses: ./.github/actions/setup-liberation-python
-
-      - name: Set up JS environment
-        uses: ./.github/actions/setup-liberation-js
-
-      - name: Finalize build
+      - name: Resolve beta and check it can be released
+        id: plan
+        env:
+          INPUT_BETA: ${{ inputs.beta }}
         run: |
-          New-Item -ItemType file resources\final
+          release() { python3 .github/scripts/release.py "$@"; }
+          fail() { echo "::error::$1"; exit 1; }
 
-      - name: Build app
-        uses: ./.github/actions/build-app
-        with:
-          release: true
+          beta="$INPUT_BETA"
+          if [ -z "$beta" ]; then
+            # The script's error says why (none waiting, or several to choose from).
+            beta=$(git tag -l | release latest-beta) || exit 1
+          fi
+          if [[ "$beta" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)-beta\.[0-9]+$ ]]; then
+            version="${BASH_REMATCH[1]}"
+          else
+            fail "$beta isn't a beta tag like v1.6.0-beta.3."
+          fi
+          sha=$(git rev-parse --verify --quiet "refs/tags/$beta^{commit}") || fail "Tag $beta doesn't exist."
+          if git rev-parse --verify --quiet "refs/tags/v$version" > /dev/null; then
+            fail "v$version is already released."
+          fi
+          source_version=$(git show "$sha:game/version.py" | release version -)
+          [ "$source_version" = "$version" ] \
+            || fail "$beta was built from game/version.py $source_version, not $version."
+          git show "$sha:changelog.md" | release notes "$version" - > /dev/null \
+            || fail "changelog.md at $beta needs a '# Retribution v$version' section with entries."
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: dcs-retribution
-          path: dist/
+          newest=$(git tag -l | release latest-beta "$version")
+          if [ "$newest" != "$beta" ]; then
+            echo "::warning::Releasing $beta, but $newest is newer."
+            echo "**Warning:** releasing $beta, but $newest is newer." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          # A hotfix of an older line (v1.5.1 after v1.6.0) isn't the Latest release.
+          latest=$(git tag -l | release is-newest-release "$version")
+          if [ "$latest" != "true" ]; then
+            echo "v$version is older than the newest release, so it won't be marked Latest or replace it in the issue templates." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          {
+            echo "sha=$sha"
+            echo "beta=$beta"
+            echo "version=$version"
+            echo "latest=$latest"
+          } >> "$GITHUB_OUTPUT"
+          echo "Releasing **v$version** from $beta (${sha:0:8})." >> "$GITHUB_STEP_SUMMARY"
 
-  release:
-    needs: [build]
-    runs-on: windows-latest
+  lint:
+    needs: [prepare]
+    uses: ./.github/workflows/lint.yml
+    with:
+      ref: ${{ needs.prepare.outputs.sha }}
+
+  test:
+    needs: [prepare]
+    uses: ./.github/workflows/test.yml
+    with:
+      ref: ${{ needs.prepare.outputs.sha }}
+
+  package:
+    needs: [prepare]
+    uses: ./.github/workflows/package.yml
+    with:
+      ref: ${{ needs.prepare.outputs.sha }}
+      channel: release
+
+  publish:
+    name: Publish release
+    needs: [prepare, lint, test, package]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      # An optional PAT or app token for when GITHUB_TOKEN may not create tags past
+      # workflow changes. See docs/dev/releasing.md.
+      GH_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
+      GH_REPO: ${{ github.repository }}
+      SHA: ${{ needs.prepare.outputs.sha }}
+      BETA: ${{ needs.prepare.outputs.beta }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+      BUILD: ${{ needs.package.outputs.build-number }}
+      SHORT_SHA: ${{ needs.package.outputs.git-sha }}
+      LATEST: ${{ needs.prepare.outputs.latest }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          filter: blob:none
+
       - uses: actions/download-artifact@v4
         with:
           name: dcs-retribution
 
-      - name: "Get Version"
-        id: version
-        env:
-          TAG_NAME: ${{ github.ref }}
+      - name: Write release notes
         run: |
-          Get-ChildItem -Recurse -Depth 1
-          $version = ($env:TAG_NAME -split "/") | Select-Object -Last 1
-          $prerelease = ("2.1.1-alpha3" -match '[^\.\d]').ToString().ToLower()
-          Write-Host $version
-          Write-Host $prerelease
-          Write-Output "::set-output name=number::$version"
-          Write-Output "::set-output name=prerelease::$prerelease"
-          $changelog = Get-Content .\changelog.md
-          $last_change = ($changelog | Select-String -Pattern "^#\s" | Select-Object -Skip 1 -First 1).LineNumber - 2
-          ($changelog | Select-Object -First $last_change) -join "`n" | Out-File .\releasenotes.md
-          Compress-Archive -Path .\dcs-retribution -DestinationPath "dcs-retribution.$version.zip" -Compression Optimal
+          {
+            git show "$SHA:changelog.md" | python3 .github/scripts/release.py notes "$VERSION" -
+            echo
+            echo "Build $BUILD ($SHORT_SHA), the same commit as $BETA."
+          } > notes.md
+          cat notes.md >> "$GITHUB_STEP_SUMMARY"
 
-      - uses: actions/create-release@v1
-        id: create_release
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          tag_name: ${{ github.ref }}
-          release_name: ${{ github.ref }}
-          body_path: releasenotes.md
-          draft: false
-          prerelease: ${{ steps.version.outputs.prerelease }}
+      - name: Publish release
+        run: |
+          asset="dcs-retribution.v$VERSION.zip"
+          mv dcs-retribution.zip "$asset"
+          gh release create "v$VERSION" "$asset" --target "$SHA" --latest="$LATEST" \
+            --title "Retribution v$VERSION" --notes-file notes.md
+          echo "Published https://github.com/$GH_REPO/releases/tag/v$VERSION. Announce it on Discord by hand." >> "$GITHUB_STEP_SUMMARY"
 
-      - uses: actions/upload-release-asset@v1
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  issue-templates:
+    name: Offer the release in bug report templates
+    needs: [prepare, publish]
+    # The templates list only the newest release; an older-line hotfix leaves them be.
+    if: needs.prepare.outputs.latest == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      # PRs opened with GITHUB_TOKEN don't trigger CI; a RELEASE_TOKEN's PRs do.
+      GH_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
         with:
-          upload_url: ${{ steps.create_release.outputs.upload_url }}
-          asset_path: ./dcs-retribution.${{ steps.version.outputs.number }}.zip
-          asset_name: dcs-retribution.${{ steps.version.outputs.number }}.zip
-          asset_content_type: application/zip
+          ref: ${{ github.event.repository.default_branch }}
+          token: ${{ secrets.RELEASE_TOKEN || github.token }}
+
+      - name: Open PR
+        run: |
+          pr_branch="release/v$VERSION-issue-templates"
+          # A PR from this branch, open or closed, means this was already done.
+          if [ -n "$(gh pr list --head "$pr_branch" --state all --json number --jq '.[].number')" ]; then
+            echo "A PR from \`$pr_branch\` already exists." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          # The branch survives a run whose `gh pr create` failed; reuse it.
+          if ! git ls-remote --exit-code --heads origin "$pr_branch" > /dev/null; then
+            python3 .github/scripts/release.py issue-templates "$VERSION"
+            if git diff --quiet; then
+              echo "The issue templates already offer v$VERSION." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git switch -c "$pr_branch"
+            git commit -am "Offer v$VERSION in the bug report templates"
+            git push origin "$pr_branch"
+          fi
+          gh pr create --base "$DEFAULT_BRANCH" --head "$pr_branch" \
+            --title "Offer v$VERSION in the bug report templates" \
+            --body "v$VERSION is released, so it replaces the previous release in the issue templates' \"Affected versions\" lists. Opened by the Release workflow. If no checks ran, close and reopen the PR to start them."

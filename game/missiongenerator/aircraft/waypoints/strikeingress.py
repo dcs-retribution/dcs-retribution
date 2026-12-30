@@ -1,4 +1,5 @@
 import copy
+import logging
 from typing import Union
 
 from dcs import Point
@@ -14,6 +15,12 @@ class StrikeIngressBuilder(PydcsWaypointBuilder):
     _special_wpts_injected: bool = False
 
     def add_tasks(self, waypoint: MovingPoint) -> None:
+        if not self.waypoint.targets:
+            logging.warning(
+                "Strike flight %s has no live targets at %s; it will not bomb anything.",
+                self.flight,
+                self.package.target.name,
+            )
         bomber = self.group.units[0].unit_type in [B_17G, Tu_22M3]
         bomber_guided = self.group.units[0].unit_type in [B_1B, B_52H]
         if bomber_guided or not bomber:
@@ -63,7 +70,10 @@ class StrikeIngressBuilder(PydcsWaypointBuilder):
         self, waypoint: MovingPoint, weapon_type: WeaponType = WeaponType.Auto
     ) -> None:
         bomber = self.group.units[0].unit_type in [B_1B, B_52H]
-        ratio = len(self.group.units) / len(self.waypoint.targets)
+        # A target with no live units left (a destroyed site, an emptied
+        # motorpool) has nothing to bomb, but its custom targets are still
+        # registered below.
+        ratio = len(self.group.units) / max(len(self.waypoint.targets), 1)
         for target in self.waypoint.targets:
             bombing = Bombing(target.position, weapon_type=weapon_type)
             # If there is only one target, drop all ordnance in one pass with group attack.

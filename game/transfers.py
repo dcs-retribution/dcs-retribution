@@ -205,6 +205,13 @@ class TransferOrder:
         return self.destination == self.position or not self.size
 
     def disband_at(self, location: ControlPoint) -> None:
+        if not location.is_friendly(self.player):
+            logging.info(
+                f"Cannot disband units at {location}: it is not friendly to "
+                f"{self.player}. Units were destroyed during transfer."
+            )
+            self.kill_all()
+            return
         logging.info(f"Units halting at {location}.")
         location.base.commission_units(self.units)
         self.units.clear()
@@ -350,7 +357,7 @@ class AirliftPlanner:
 
         home = airfield.position
         pickup = self.transfer.position.position
-        drop_off = self.transfer.position.position
+        drop_off = self.next_stop.position
         if meters(home.distance_to_point(pickup)) > self.HELO_MAX_RANGE:
             return False
 
@@ -441,13 +448,16 @@ class MultiGroupTransport(MissionTarget, Transport):
         Transport.__init__(self, destination)
         self.origin = origin
         self.transfers: List[TransferOrder] = []
+        #: Owner of the transfers this transport carries, kept after it empties.
+        self.owner: Optional[Player] = None
 
     def is_friendly(self, to_player: Player) -> bool:
-        if self.origin.captured == to_player:
-            return True
-        return False
+        return self.player_owned == to_player
 
     def add_units(self, transfer: TransferOrder) -> None:
+        if self.transfers and transfer.player is not self.player_owned:
+            raise ValueError("Transport ownership does not match transfer's player")
+        self.owner = transfer.player
         self.transfers.append(transfer)
         transfer.transport = self
 
@@ -493,7 +503,12 @@ class MultiGroupTransport(MissionTarget, Transport):
 
     @property
     def player_owned(self) -> Player:
-        return self.origin.captured
+        if self.transfers:
+            return self.transfers[0].player
+        # An emptied transport can still be a package target. Saves from before
+        # owners were recorded fall back to the origin's owner.
+        owner = getattr(self, "owner", None)
+        return owner if owner is not None else self.origin.captured
 
     def find_escape_route(self) -> Optional[ControlPoint]:
         raise NotImplementedError
@@ -503,7 +518,7 @@ class MultiGroupTransport(MissionTarget, Transport):
 
     @property
     def coalition(self) -> Coalition:
-        return self.origin.coalition
+        return self.origin.coalition.game.coalition_for(self.player_owned)
 
 
 class Convoy(MultiGroupTransport):
@@ -662,13 +677,14 @@ class PendingTransfers:
     def index_of_transfer(self, transfer: TransferOrder) -> int:
         return self.pending_transfers.index(transfer)
 
-    def network_for(self, control_point: ControlPoint) -> TransitNetwork:
-        return self.game.transit_network_for(control_point.captured)
+    @property
+    def network(self) -> TransitNetwork:
+        return self.game.transit_network_for(self.player)
 
     def arrange_transport(
         self, transfer: TransferOrder, now: datetime, events: GameUpdateEvents
     ) -> None:
-        network = self.network_for(transfer.position)
+        network = self.network
         path = network.shortest_path_between(transfer.position, transfer.destination)
         next_stop = path[0]
         if not transfer.request_airflift:
@@ -756,6 +772,7 @@ class PendingTransfers:
             units,
             player=transfer.player,
         )
+        new_transfer.position = transfer.position
         self.pending_transfers.append(new_transfer)
         return new_transfer
 
@@ -809,7 +826,13 @@ class PendingTransfers:
         if transfer.transport is not None:
             self.cancel_transport(transfer.transport, transfer, events)
         self.pending_transfers.remove(transfer)
-        transfer.origin.base.commission_units(transfer.units)
+        if transfer.origin.is_friendly(self.player):
+            transfer.disband_at(transfer.origin)
+        else:
+            # Refunding at a captured origin would hand the units to its new
+            # owner, so they halt where they are instead.
+            transfer.disband()
+            events.update_motorpools_at(transfer.position)
         # Both ends are marked: cancelling changes the destination's
         # inbound-units projection as well as the origin's reserve.
         events.update_motorpools_at(transfer.origin, transfer.destination)
@@ -869,7 +892,7 @@ class PendingTransfers:
         """
         completable_transfers = []
         for transfer in self.pending_transfers:
-            if not transfer.is_completable(self.network_for(transfer.position)):
+            if not transfer.is_completable(self.network):
                 origin = transfer.position
                 escape = transfer.find_escape_route()
                 if transfer.transport:
@@ -905,7 +928,7 @@ class PendingTransfers:
         if control_point.has_factory:
             is_major_hub = control_point.total_aircraft_parking(parking_type) > 0
             # Check if there is a CP which is only reachable via Airlift
-            transit_network = self.network_for(control_point)
+            transit_network = self.network
             for cp in self.game.theater.control_points_for(self.player):
                 # check if the CP has no factory, is reachable from the current
                 # position and can only be reached with airlift connections
