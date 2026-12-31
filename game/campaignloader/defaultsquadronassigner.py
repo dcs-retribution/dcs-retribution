@@ -41,12 +41,35 @@ class DefaultSquadronAssigner:
         self.game = game
         self.coalition = coalition
         self.air_wing = coalition.air_wing
+        self.blocked_country_ids = self.countries_taken_by_opponent()
+
+    def countries_taken_by_opponent(self) -> set[int]:
+        """Nations this side cannot spawn under, as CountryAssigner resolves them.
+
+        Each side's faction country is exclusive to it. Blue registers its squadron
+        countries first, so red cannot use those either. Blue's air wing is assigned
+        before red's, so its squadron countries are known here.
+        """
+        opponent = self.coalition.opponent
+        blocked = {opponent.faction.country.id}
+        if not self.coalition.player.is_blue:
+            blocked.update(s.country.id for s in opponent.air_wing.iter_squadrons())
+        return blocked
 
     def assign(self) -> None:
         for control_point in self.game.theater.control_points_for(
             self.coalition.player
         ):
             for squadron_config in self.config.by_location[control_point]:
+                pinned = config_country(squadron_config)
+                if pinned is not None and pinned.id in self.blocked_country_ids:
+                    logging.warning(
+                        "%s squadron at %s is pinned to %s, which the other side "
+                        "already uses; ignoring the pin",
+                        self.coalition.faction.name,
+                        control_point,
+                        pinned.name,
+                    )
                 squadron_def = self.override_squadron_defaults(
                     self.find_squadron_for(squadron_config, control_point),
                     squadron_config,
@@ -72,11 +95,33 @@ class DefaultSquadronAssigner:
                 )
                 self.air_wing.add_squadron(squadron)
 
-    def nation_preference(self, config: SquadronConfig) -> list[Country]:
+    def usable_pin(self, config: SquadronConfig) -> Optional[Country]:
+        """The campaign's country pin, unless the other side already uses it."""
         pinned = config_country(config)
+        if pinned is None or pinned.id in self.blocked_country_ids:
+            return None
+        return pinned
+
+    def nation_preference(self, config: SquadronConfig) -> list[Country]:
+        pinned = self.usable_pin(config)
         if pinned is not None:
             return [pinned]
-        return self.coalition.faction.squadron_countries
+        faction = self.coalition.faction
+        if not faction.country.name.startswith(CJTF_PREFIX):
+            # Game.sanitize_sides moved this faction onto a real nation; its
+            # squadrons belong to that nation now.
+            return []
+        return [
+            c
+            for c in faction.squadron_countries
+            if c.id not in self.blocked_country_ids
+        ]
+
+    def generated_country(self, config: SquadronConfig) -> Country:
+        """The first usable preferred nation, else the faction country."""
+        return next(
+            iter(self.nation_preference(config)), self.coalition.faction.country
+        )
 
     def prefer_nations(
         self, choices: list[SquadronDef], config: SquadronConfig
@@ -84,14 +129,16 @@ class DefaultSquadronAssigner:
         """The choices from the first preferred nation that has any.
 
         A pinned country allows only that nation. Otherwise, with no listed nation
-        available, every choice stays eligible.
+        available, every choice stays eligible. Nations the other side already uses
+        are skipped: units there would spawn under the faction country and lose the
+        nation's voiceover.
         """
         nations = self.nation_preference(config)
         for nation in nations:
             matching = [s for s in choices if s.country.id == nation.id]
             if matching:
                 return matching
-        if config.country is not None:
+        if self.usable_pin(config) is not None:
             return []
         return choices
 
@@ -114,7 +161,7 @@ class DefaultSquadronAssigner:
         # If we can't find any squadron matching the requirement, we should
         # create one.
         return self.air_wing.squadron_def_generator.generate_for_task(
-            config.primary, control_point
+            config.primary, control_point, self.generated_country(config)
         )
 
     def find_preferred_squadron(
@@ -155,7 +202,9 @@ class DefaultSquadronAssigner:
 
         # No premade squadron available for this aircraft that meets the requirements,
         # so generate one if possible.
-        return self.air_wing.squadron_def_generator.generate_for_aircraft(aircraft)
+        return self.air_wing.squadron_def_generator.generate_for_aircraft(
+            aircraft, self.generated_country(config)
+        )
 
     @staticmethod
     def squadron_compatible_with(
@@ -213,9 +262,8 @@ class DefaultSquadronAssigner:
         choices = self.prefer_nations(choices, config)
         return choices[0] if choices else None
 
-    @staticmethod
     def override_squadron_defaults(
-        squadron_def: Optional[SquadronDef], config: SquadronConfig
+        self, squadron_def: Optional[SquadronDef], config: SquadronConfig
     ) -> Optional[SquadronDef]:
         if squadron_def is None:
             return None
@@ -226,7 +274,7 @@ class DefaultSquadronAssigner:
             squadron_def.nickname = config.nickname
         if config.female_pilot_percentage is not None:
             squadron_def.female_pilot_percentage = config.female_pilot_percentage
-        country = config_country(config)
+        country = self.usable_pin(config)
         if country is not None:
             squadron_def.country = country
 
