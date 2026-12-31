@@ -495,6 +495,36 @@ function test_survivors_are_credited_to_both_helicopters_of_a_flight()
         check(pickup(148, 152, first, second) == both, "both with the lead")
         check(pickup(148, 202, first, second) == both, "one with each")
         check(pickup(148, 60, first, second) == SELF_UUID, "one left behind")
+        check(pickup(60, 148, first, second) == OTHER_UUID, "the other one, with the lead")
+        check(pickup(60, 198, first, second) == OTHER_UUID, "or with the wingman")
+        check(pickup(60, 60, first, second) == SELF_UUID, "nobody was seen aboard")
+    end
+end
+
+function test_a_pickup_counts_when_the_wingman_does_not_stay()
+    for _, fate in ipairs({ "leaves", "destroyed" }) do
+        setup({
+            { name = "AI Rescue Flight", client = false, units = {
+                { name = "Lead", x = 150 },
+                { name = "Wingman", x = 200 },
+            } },
+        }, "1000")
+        advance(10)
+        local lead, wingman = units_by_name["Lead"], units_by_name["Wingman"]
+        fire_event(world_events.S_EVENT_LAND, lead, nil)
+        advance(80)
+        units_by_name["Walkout Pilot #1"].x = 110
+        fire_event(world_events.S_EVENT_LAND, wingman, nil)
+        advance(10)
+        fire_event(world_events.S_EVENT_TAKEOFF, lead, nil)
+        check(#rescued == 0, "the wingman may have them")
+        if fate == "leaves" then
+            fire_event(world_events.S_EVENT_TAKEOFF, wingman, nil)
+        else
+            wingman.alive = false
+        end
+        advance(20)
+        check(#rescued == 1 and rescued[1] == SELF_UUID, "credited: " .. fate)
     end
 end
 
@@ -513,6 +543,7 @@ end
 local function main()
     test_clustered_survivors_are_credited_if_they_boarded()
     test_survivors_are_credited_to_both_helicopters_of_a_flight()
+    test_a_pickup_counts_when_the_wingman_does_not_stay()
     test_a_survivor_who_crosses_the_cluster_on_foot_is_not_credited_yet()
     test_walked_out_pilot_is_not_credited_to_their_parked_aircraft()
     test_another_occupied_aircraft_still_recovers_them()

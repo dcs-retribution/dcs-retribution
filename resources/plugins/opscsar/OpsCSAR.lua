@@ -1460,6 +1460,23 @@ local function opscsar_main()
         return false
     end
 
+    -- Credits a pickup that nobody was seen aboard for, once no other helicopter of
+    -- the flight can turn out to have them.
+    local function settle_pending_credit(entry)
+        if entry.pending_credit == nil or entry.done then
+            return
+        end
+        -- The wingman may have landed for somebody else of the cluster.
+        local cluster = cluster_with(entry)
+        table.insert(cluster, entry)
+        if entry.boarding_seen then
+            entry.pending_credit = nil
+        elseif not another_is_waiting(cluster) then
+            record_rescue(entry, entry.pending_credit, "embarked on")
+            forget_in_ops_csar(entry)
+        end
+    end
+
     local function on_lz_takeoff(unit)
         local name = unit:getName()
         local landing = landings[name]
@@ -1500,9 +1517,17 @@ local function opscsar_main()
                 table.insert(aboard, survivor)
             end
         end
-        if #aboard == 0 and not entry.done and not another_is_waiting(candidates) then
-            -- It stayed as long as a pickup takes, so it was one.
-            aboard = { entry }
+        if #aboard > 0 then
+            -- The check works here, so those it doesn't find aboard are not.
+            for _, survivor in ipairs(candidates) do
+                survivor.boarding_seen = true
+            end
+        elseif not entry.done and not entry.boarding_seen then
+            -- It stayed as long as a pickup takes, so it was one, unless it turns out
+            -- that they are with the wingman. See settle_pending_credit.
+            entry.pending_credit = name
+            settle_pending_credit(entry)
+            return
         end
         for _, survivor in ipairs(aboard) do
             record_rescue(survivor, name, "embarked on")
@@ -1542,6 +1567,7 @@ local function opscsar_main()
 
     local function check_pickups()
         for _, entry in pairs(tracked) do
+            settle_pending_credit(entry)
             if entry.done then
                 -- Whatever became of the pilot, a flight left in its hover would
                 -- never come home. Always give the route back.
