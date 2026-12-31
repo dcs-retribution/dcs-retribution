@@ -9,11 +9,15 @@ from dcs.task import (
 )
 
 from game.squadrons.downedpilot import DownedPilot
-from game.utils import feet
+from game.utils import feet, meters
 from .pydcswaypointbuilder import PydcsWaypointBuilder
 
 #: How long the rescue helicopter holds at the pickup waiting for the pilot.
 PICKUP_DURATION_SECONDS = 300
+
+#: How fast a survivor covers the ground to the helicopter. Seen in DCS: about 4 m/s.
+#: Slower here, because the straight line isn't always the way they take.
+SURVIVOR_SPEED = 2.5
 
 #: How long the helicopter holds its hover before the pilot is winched aboard.
 #: Long enough to read as a hoist, short enough not to leave the flight sat over a
@@ -77,6 +81,19 @@ class CsarPickupBuilder(PydcsWaypointBuilder):
             )
             return
 
+        # DCS only loads the groups that are named here, and the helicopter leaves as
+        # soon as they are aboard. So name everybody it is meant to collect, or it
+        # leaves the others behind.
+        settings = self.flight.coalition.game.settings
+        group_ids = [pilot_group.group_id]
+        furthest = 0.0
+        for mate in target.cluster(meters(settings.csar_cluster_radius))[1:]:
+            mate_group = self.mission_data.csar_pilot_groups.get(str(mate.id))
+            if mate_group is None or mate.needs_hover_extraction(settings):
+                continue
+            group_ids.append(mate_group.group_id)
+            furthest = max(furthest, mate.position.distance_to_point(waypoint.position))
+
         # Set down vertically rather than running on. The pickup is unprepared
         # ground with a survivor stood next to it, so a rolling landing is both
         # unrealistic and more likely to end badly.
@@ -84,8 +101,8 @@ class CsarPickupBuilder(PydcsWaypointBuilder):
         waypoint.add_task(
             Embarking(
                 position=Vector2(waypoint.position.x, waypoint.position.y),
-                groupids=[pilot_group.group_id],
-                duration=PICKUP_DURATION_SECONDS,
+                groupids=group_ids,
+                duration=PICKUP_DURATION_SECONDS + round(furthest / SURVIVOR_SPEED),
             )
         )
 

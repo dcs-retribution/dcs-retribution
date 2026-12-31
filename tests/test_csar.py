@@ -1389,8 +1389,8 @@ def test_lua_collects_the_cluster_on_both_pickup_paths() -> None:
     assert "local function cluster_with(entry)" in lua
     # Hover: everyone comes up on the same hold.
     assert "for _, mate in pairs(cluster_with(entry)) do" in lua
-    # Landing: only those who actually left the map are credited.
-    assert "if survivor_in_world(mate) == nil then" in lua
+    # Landing: only those who are with the helicopter are credited.
+    assert "if is_aboard(survivor, point) then" in lua
 
 
 def test_csar_package_size_ignores_the_flight_weight_factors() -> None:
@@ -1609,6 +1609,7 @@ def _pickup_builder(
     builder = CsarPickupBuilder.__new__(CsarPickupBuilder)
     settings = SimpleNamespace(
         csar_hover_extraction=hover,
+        csar_cluster_radius=1000,
         use_ai_combat_landing=False,
         switch_baro_fix=switch_baro_fix,
     )
@@ -1656,6 +1657,36 @@ def test_csar_pickup_embarks_without_a_land_task() -> None:
     assert len(embarking) == 1
     assert embarking[0].params["groupsForEmbarking"] == {4242: 4242}
     assert not [t for t in tasks if isinstance(t, Land)]
+
+
+def test_csar_pickup_names_the_whole_cluster() -> None:
+    """DCS leaves behind whoever the order doesn't name."""
+    from dcs.task import Embarking
+    from game.missiongenerator.aircraft.waypoints.csarpickup import (
+        PICKUP_DURATION_SECONDS,
+    )
+    from game.missiongenerator.missiondata import CsarPilotGroupInfo
+
+    lead, mate, swimmer, distant = _clustered_pilots(0.0, 500.0, 600.0, 5000.0)
+    swimmer.in_water = True
+    builder = _pickup_builder(lead, hover=False)
+    for number, pilot in enumerate((mate, swimmer, distant), 1):
+        builder.mission_data.csar_pilot_groups[str(pilot.id)] = CsarPilotGroupInfo(
+            group_name=f"Pilot {number}",
+            unit_name=f"Pilot {number} Unit #1",
+            group_id=number,
+            blue=True,
+        )
+    waypoint = MagicMock()
+    waypoint.position = Point(150.0, 0.0, _TERRAIN)
+    with patch.object(_PydcsWaypointBuilder, "build", return_value=waypoint):
+        builder.build()
+
+    tasks = [call.args[0] for call in waypoint.add_task.call_args_list]
+    (embarking,) = [t for t in tasks if isinstance(t, Embarking)]
+    assert embarking.params["groupsForEmbarking"] == {4242: 4242, 1: 1}
+    # The mate has 350 m to walk.
+    assert embarking.params["duration"] > PICKUP_DURATION_SECONDS
 
 
 def _layout_builder(hover: bool, target: DownedPilot) -> Any:

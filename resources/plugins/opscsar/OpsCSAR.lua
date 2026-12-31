@@ -60,13 +60,22 @@ local STILL_HERE_WARN_AFTER = 420
 -- Below this much time on the ground it cannot have loaded anybody -- the walk
 -- from the survivor to the touchdown point is LANDING_ZONE_OFFSET on foot.
 local EMBARK_MIN_GROUND_TIME = 20
+-- A survivor reported this close to a helicopter that lifts off is aboard it. In DCS
+-- they were reported within a few metres of where it stood.
+local ABOARD_RADIUS = 30
 
 -- Positive detection that the survivor has boarded.
 --
 -- DCS fires no embark event -- there is nothing in the event enum for troop
 -- transport, and a full AI pickup (touchdown, load, RTB, shutdown) produces no
 -- event attributable to the survivor at all. But it does keep reporting a
--- position for troops it has loaded, and that position is the transport's.
+-- position for troops it has loaded.
+--
+-- That position was taken to be the transport's. In DCS 2.9.34.31370 it was not:
+-- the unit kept existing, alive, at the spot where it boarded, for as long as the
+-- mission ran. So a survivor who boarded may never vanish and never move away. What
+-- holds in either case is that at the moment the helicopter lifts off, whoever is
+-- aboard is reported right where the helicopter is. See ABOARD_RADIUS.
 --
 -- A survivor never goes anywhere under their own power except the run to a
 -- helicopter that has landed for them, and that run stays inside the embark zone
@@ -1082,7 +1091,8 @@ local function opscsar_main()
         end
         local travelled =
             distance2d(point.x, point.z, entry.origin_x, entry.origin_z)
-        if travelled <= embark_zone_radius then
+        -- A cluster-mate may cross the whole cluster on foot to reach the helicopter.
+        if travelled <= embark_zone_radius + cluster_radius then
             return nil
         end
         return entry.helo_name
@@ -1412,6 +1422,26 @@ local function opscsar_main()
         )
     end
 
+    -- Whether a survivor is with a helicopter that is lifting off at this point.
+    local function is_aboard(entry, point)
+        local survivor = survivor_in_world(entry)
+        if survivor == nil then
+            return entry.last_x ~= nil
+        end
+        local position = survivor:getPoint()
+        return distance2d(position.x, position.z, point.x, point.z) <= ABOARD_RADIUS
+    end
+
+    -- They may still exist in the world after boarding. Without this, Ops.CSAR would
+    -- keep calling MAYDAY for them and offer them to players.
+    local function forget_in_ops_csar(entry)
+        if entry.instance then
+            pcall(function()
+                entry.instance:_RemoveNameFromDownedPilots(entry.group_name, true)
+            end)
+        end
+    end
+
     local function on_lz_takeoff(unit)
         local name = unit:getName()
         for _, entry in pairs(tracked) do
@@ -1423,14 +1453,31 @@ local function opscsar_main()
                         name .. " lifted from the pickup after "
                         .. math.floor(on_ground) .. "s on the ground."
                     )
-                    record_rescue(entry, name, "embarked on")
-                    -- Cluster-mates walk to the same landing zone, so credit any
-                    -- who have gone from the map. Checked rather than assumed:
-                    -- one still standing there did not make it aboard in time.
-                    for _, mate in pairs(cluster_with(entry)) do
-                        if survivor_in_world(mate) == nil then
-                            record_rescue(mate, name, "embarked on")
+                    -- Cluster-mates walk to the same landing zone, so credit
+                    -- everybody who is with the helicopter. Checked rather than
+                    -- assumed: one who is elsewhere did not make it in time.
+                    local point = unit:getPoint()
+                    local candidates = cluster_with(entry)
+                    table.insert(candidates, entry)
+                    local aboard = {}
+                    for _, survivor in ipairs(candidates) do
+                        if is_aboard(survivor, point) then
+                            table.insert(aboard, survivor)
                         end
+                    end
+                    if #aboard == 0 then
+                        -- It stayed as long as a pickup takes, so it was one.
+                        aboard = { entry }
+                    end
+                    for _, survivor in ipairs(aboard) do
+                        record_rescue(survivor, name, "embarked on")
+                        forget_in_ops_csar(survivor)
+                    end
+                    if #aboard < #candidates then
+                        opscsar_log(
+                            name .. " left " .. (#candidates - #aboard)
+                            .. " of the survivors nearby behind."
+                        )
                     end
                 else
                     opscsar_log(

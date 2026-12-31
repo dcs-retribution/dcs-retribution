@@ -138,7 +138,7 @@ end
 
 -- Registers the world stubs and loads the plugin. `groups` become live
 -- helicopter groups in the world; both survivors start standing in it.
-local function setup(groups)
+local function setup(groups, cluster_radius)
     clock = 0
     event_handlers = {}
     csar_instances = {}
@@ -268,7 +268,7 @@ local function setup(groups)
         hoverExtraction = "false",
         hoverDurationSeconds = "30",
         hoverAltitudeMeters = "30",
-        clusterRadius = "0",
+        clusterRadius = cluster_radius or "0",
         embarkZoneRadius = "300",
         blueCountry = "2",
         redCountry = "6",
@@ -431,7 +431,55 @@ function test_ai_lz_pickup_is_still_credited()
     check(#rescued == 1, "an AI helicopter's LZ pickup is credited on takeoff")
 end
 
+-- In DCS 2.9.34 a survivor who has boarded still exists, where they boarded.
+function test_clustered_survivors_are_credited_if_they_boarded()
+    local function pickup(self_x, other_x)
+        setup({
+            { name = "AI Rescue Flight", client = false, units = {
+                { name = "AI Huey", x = 150 },
+            } },
+        }, "1000")
+        advance(10)
+        local forgotten = {}
+        csar_instances[1]._RemoveNameFromDownedPilots = function(_, name)
+            forgotten[name] = true
+        end
+        local helo = units_by_name["AI Huey"]
+        fire_event(world_events.S_EVENT_LAND, helo, nil)
+        units_by_name["Walkout Pilot #1"].x = self_x
+        units_by_name["Other Survivor #1"].x = other_x
+        advance(60)
+        fire_event(world_events.S_EVENT_TAKEOFF, helo, nil)
+        helo.x = 9000
+        advance(600)
+        table.sort(rescued)
+        return table.concat(rescued, " "), forgotten
+    end
+    local both, forgotten = pickup(148, 152)
+    check(both == SELF_UUID .. " " .. OTHER_UUID, "both boarded")
+    check(
+        forgotten["CSAR Walkout Pilot"] and forgotten["CSAR Other Survivor"],
+        "Ops.CSAR stops looking for them"
+    )
+    check(pickup(148, 60) == SELF_UUID, "the one left behind isn't credited")
+    check(pickup(5, 152) == OTHER_UUID, "whichever of them it is")
+end
+
+function test_a_survivor_who_crosses_the_cluster_on_foot_is_not_credited_yet()
+    setup({
+        { name = "AI Rescue Flight", client = false, units = {
+            { name = "AI Huey", x = 500 },
+        } },
+    }, "1000")
+    advance(10)
+    units_by_name["Walkout Pilot #1"].x = 400
+    advance(10)
+    check(#rescued == 0, "still walking")
+end
+
 local function main()
+    test_clustered_survivors_are_credited_if_they_boarded()
+    test_a_survivor_who_crosses_the_cluster_on_foot_is_not_credited_yet()
     test_walked_out_pilot_is_not_credited_to_their_parked_aircraft()
     test_another_occupied_aircraft_still_recovers_them()
     test_genuine_ai_rescue_is_still_credited()
