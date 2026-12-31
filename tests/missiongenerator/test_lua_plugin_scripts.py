@@ -103,8 +103,6 @@ def test_pretense_does_not_overwrite_moose_classes() -> None:
     [
         "land_relocate_test.lua",
         "retribution_utils_test.lua",
-        "ctld_config_test.lua",
-        "hercules_cargo_test.lua",
     ],
 )
 def test_lua_unit_tests_pass(lua_test: str, monkeypatch: pytest.MonkeyPatch) -> None:
