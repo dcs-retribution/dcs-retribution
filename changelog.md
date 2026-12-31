@@ -3,6 +3,7 @@
 ## Features/Improvements
 
 ## Fixes
+* **[UI]** The waypoint tab's "Apply to all" altitude button skipped the SEAD target-area waypoint and the escort target waypoint, leaving them at the old altitude; it now moves them with the rest of the route.
 
 
 # Retribution v1.6.0

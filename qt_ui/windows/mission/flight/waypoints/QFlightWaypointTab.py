@@ -43,10 +43,11 @@ class QFlightWaypointTab(QFrame):
     # cruise MSL would break the flight plan:
     #   * Takeoff / pattern / landing points are tied to the airfield.
     #   * Divert and cargo-stop points are alternate landing fields.
-    #   * Target points carry the target's own elevation (used for attack geometry).
     #   * Pickup / dropoff zones are ground-level helo landing zones.
     #   * Refuel / recovery-tanker points are tied to the tanker's orbit altitude.
     #   * Bullseye is a fixed map reference, not a flown waypoint.
+    # Target types are not listed: ground targets are RADIO and skipped by alt_type,
+    # while SEAD, escort and armed recon target areas fly at cruise (BARO) altitude.
     BULK_ALTITUDE_SKIP_TYPES = frozenset(
         {
             FlightWaypointType.TAKEOFF,
@@ -54,9 +55,6 @@ class QFlightWaypointTab(QFrame):
             FlightWaypointType.LANDING_POINT,
             FlightWaypointType.DIVERT,
             FlightWaypointType.CARGO_STOP,
-            FlightWaypointType.TARGET_POINT,
-            FlightWaypointType.TARGET_GROUP_LOC,
-            FlightWaypointType.TARGET_SHIP,
             FlightWaypointType.PICKUP_ZONE,
             FlightWaypointType.DROPOFF_ZONE,
             FlightWaypointType.REFUEL,
@@ -100,7 +98,7 @@ class QFlightWaypointTab(QFrame):
         self.bulk_altitude.setSuffix(" ft")
         self.bulk_altitude.setToolTip(
             "Apply this MSL altitude to every en-route waypoint. Takeoff, landing, "
-            "divert, target, landing-zone, tanker, and ground (AGL) waypoints are "
+            "divert, landing-zone, tanker, ground target, and other AGL waypoints are "
             "left unchanged."
         )
         bulk_alt_layout.addWidget(self.bulk_altitude)
@@ -287,10 +285,12 @@ class QFlightWaypointTab(QFrame):
             self.flight_waypoint_list.update_list()
             self.on_change()
 
-    def _is_bulk_editable(self, waypoint: FlightWaypoint) -> bool:
-        # Skip pattern waypoints and any AGL/ground-referenced point (takeoff and
-        # landing are RADIO, alt 0) so the bulk set only moves the en-route legs.
-        if waypoint.waypoint_type in self.BULK_ALTITUDE_SKIP_TYPES:
+    @classmethod
+    def _is_bulk_editable(cls, waypoint: FlightWaypoint) -> bool:
+        # Skip pattern waypoints and any AGL/ground-referenced point (takeoff,
+        # landing and ground targets are RADIO, alt 0) so the bulk set only moves
+        # the en-route legs.
+        if waypoint.waypoint_type in cls.BULK_ALTITUDE_SKIP_TYPES:
             return False
         return waypoint.alt_type != "RADIO"
 
