@@ -465,6 +465,39 @@ function test_clustered_survivors_are_credited_if_they_boarded()
     check(pickup(5, 152) == OTHER_UUID, "whichever of them it is")
 end
 
+-- Rescue flights have two helicopters unless the settings say otherwise.
+function test_survivors_are_credited_to_both_helicopters_of_a_flight()
+    local function pickup(self_x, other_x, first, second)
+        setup({
+            { name = "AI Rescue Flight", client = false, units = {
+                { name = "Lead", x = 150 },
+                { name = "Wingman", x = 200 },
+            } },
+        }, "1000")
+        advance(10)
+        fire_event(world_events.S_EVENT_LAND, units_by_name["Lead"], nil)
+        advance(15)
+        fire_event(world_events.S_EVENT_LAND, units_by_name["Wingman"], nil)
+        units_by_name["Walkout Pilot #1"].x = self_x
+        units_by_name["Other Survivor #1"].x = other_x
+        advance(60)
+        for _, name in ipairs({ first, second }) do
+            fire_event(world_events.S_EVENT_TAKEOFF, units_by_name[name], nil)
+            units_by_name[name].x = 9000
+            advance(10)
+        end
+        table.sort(rescued)
+        return table.concat(rescued, " ")
+    end
+    local both = SELF_UUID .. " " .. OTHER_UUID
+    for _, order in ipairs({ { "Lead", "Wingman" }, { "Wingman", "Lead" } }) do
+        local first, second = order[1], order[2]
+        check(pickup(148, 152, first, second) == both, "both with the lead")
+        check(pickup(148, 202, first, second) == both, "one with each")
+        check(pickup(148, 60, first, second) == SELF_UUID, "one left behind")
+    end
+end
+
 function test_a_survivor_who_crosses_the_cluster_on_foot_is_not_credited_yet()
     setup({
         { name = "AI Rescue Flight", client = false, units = {
@@ -479,6 +512,7 @@ end
 
 local function main()
     test_clustered_survivors_are_credited_if_they_boarded()
+    test_survivors_are_credited_to_both_helicopters_of_a_flight()
     test_a_survivor_who_crosses_the_cluster_on_foot_is_not_credited_yet()
     test_walked_out_pilot_is_not_credited_to_their_parked_aircraft()
     test_another_occupied_aircraft_still_recovers_them()

@@ -1409,16 +1409,19 @@ local function opscsar_main()
         return nil
     end
 
+    -- By helicopter: the survivor it landed for, and when. Rescue flights have a
+    -- wingman by default, who lands for the same survivor.
+    local landings = {}
+
     local function on_lz_landing(unit)
         local point = unit:getPoint()
         local entry = survivor_awaiting_pickup_at(point, unit:getCoalition())
         if entry == nil then
             return
         end
-        entry.embark_helo = unit:getName()
-        entry.embark_landed_at = timer.getTime()
+        landings[unit:getName()] = { entry = entry, time = timer.getTime() }
         opscsar_log(
-            entry.embark_helo .. " has landed to collect " .. tostring(entry.id)
+            unit:getName() .. " has landed to collect " .. tostring(entry.id)
         )
     end
 
@@ -1442,52 +1445,74 @@ local function opscsar_main()
         end
     end
 
+    -- Whether another helicopter still stands at the landing zone of these survivors.
+    local function another_is_waiting(candidates)
+        for name, landing in pairs(landings) do
+            local helo = Unit.getByName(name)
+            if helo ~= nil and helo:isExist() then
+                for _, survivor in ipairs(candidates) do
+                    if landing.entry == survivor then
+                        return true
+                    end
+                end
+            end
+        end
+        return false
+    end
+
     local function on_lz_takeoff(unit)
         local name = unit:getName()
-        for _, entry in pairs(tracked) do
-            if not entry.done and entry.embark_helo == name then
-                local on_ground = timer.getTime() - (entry.embark_landed_at or 0)
-                entry.embark_helo = nil
-                if on_ground >= EMBARK_MIN_GROUND_TIME then
-                    opscsar_log(
-                        name .. " lifted from the pickup after "
-                        .. math.floor(on_ground) .. "s on the ground."
-                    )
-                    -- Cluster-mates walk to the same landing zone, so credit
-                    -- everybody who is with the helicopter. Checked rather than
-                    -- assumed: one who is elsewhere did not make it in time.
-                    local point = unit:getPoint()
-                    local candidates = cluster_with(entry)
-                    table.insert(candidates, entry)
-                    local aboard = {}
-                    for _, survivor in ipairs(candidates) do
-                        if is_aboard(survivor, point) then
-                            table.insert(aboard, survivor)
-                        end
-                    end
-                    if #aboard == 0 then
-                        -- It stayed as long as a pickup takes, so it was one.
-                        aboard = { entry }
-                    end
-                    for _, survivor in ipairs(aboard) do
-                        record_rescue(survivor, name, "embarked on")
-                        forget_in_ops_csar(survivor)
-                    end
-                    if #aboard < #candidates then
-                        opscsar_log(
-                            name .. " left " .. (#candidates - #aboard)
-                            .. " of the survivors nearby behind."
-                        )
-                    end
-                else
-                    opscsar_log(
-                        name .. " left the pickup for " .. tostring(entry.id)
-                        .. " after only " .. math.floor(on_ground)
-                        .. "s; too brief to have loaded anyone."
-                    )
-                end
-                return
+        local landing = landings[name]
+        if landing == nil then
+            return
+        end
+        landings[name] = nil
+        local entry = landing.entry
+        local on_ground = timer.getTime() - landing.time
+        if on_ground < EMBARK_MIN_GROUND_TIME then
+            opscsar_log(
+                name .. " left the pickup for " .. tostring(entry.id)
+                .. " after only " .. math.floor(on_ground)
+                .. "s; too brief to have loaded anyone."
+            )
+            return
+        end
+        opscsar_log(
+            name .. " lifted from the pickup after "
+            .. math.floor(on_ground) .. "s on the ground."
+        )
+        -- Cluster-mates walk to the same landing zone, so credit everybody who is
+        -- with this helicopter. Checked rather than assumed: one who is elsewhere
+        -- is aboard its wingman, or did not make it in time.
+        local point = unit:getPoint()
+        local candidates = {}
+        for _, survivor in ipairs(cluster_with(entry)) do
+            if not survivor.done then
+                table.insert(candidates, survivor)
             end
+        end
+        if not entry.done then
+            table.insert(candidates, entry)
+        end
+        local aboard = {}
+        for _, survivor in ipairs(candidates) do
+            if is_aboard(survivor, point) then
+                table.insert(aboard, survivor)
+            end
+        end
+        if #aboard == 0 and not entry.done and not another_is_waiting(candidates) then
+            -- It stayed as long as a pickup takes, so it was one.
+            aboard = { entry }
+        end
+        for _, survivor in ipairs(aboard) do
+            record_rescue(survivor, name, "embarked on")
+            forget_in_ops_csar(survivor)
+        end
+        if #aboard < #candidates then
+            opscsar_log(
+                name .. " left without " .. (#candidates - #aboard)
+                .. " of the survivors nearby."
+            )
         end
     end
 
@@ -1675,8 +1700,6 @@ local function opscsar_main()
                         last_y = nil,
                         origin_x = nil,
                         origin_z = nil,
-                        embark_helo = nil,
-                        embark_landed_at = nil,
                         helo_name = nil,
                         helo_seen = nil,
                         helo_first_seen = nil,
