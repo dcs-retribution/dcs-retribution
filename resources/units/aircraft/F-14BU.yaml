@@ -34,7 +34,7 @@ radios:
     inter_flight_radio_index: 1
 default_overrides:
   INSAlignmentStored: true
-#   ALE39Loadout: 0
+  ALE39Loadout: 3
 #   IlsChannel: 1
 #   KY28Key: 1
 #   LGB1: 8
