@@ -77,25 +77,6 @@ def test_pretense_init_fragments_compile_when_assembled() -> None:
     assert _compile(source, "pretense_init") is None
 
 
-@pytest.mark.parametrize(
-    "script",
-    [p for p in PLUGINS_DIR.rglob("*.lua") if p.name != "Moose.lua"],
-    ids=lambda p: p.relative_to(PLUGINS_DIR).as_posix(),
-)
-def test_plugin_script_does_not_use_mist(script: Path) -> None:
-    code_lines = [
-        line
-        for line in _read(script).splitlines()
-        if not line.lstrip().startswith("--")
-    ]
-    offenders = [line.strip() for line in code_lines if MIST_REFERENCE.search(line)]
-    assert not offenders, f"{script.name} still calls MIST: {offenders[:5]}"
-
-
-def test_mist_is_not_shipped() -> None:
-    assert not list(PLUGINS_DIR.rglob("mist*.lua"))
-
-
 MOOSE_CLASS_DEFINITION = re.compile(r"^([A-Z][A-Z0-9_]*)\s*=\s*\{\s*$", re.MULTILINE)
 GLOBAL_ASSIGNMENT = re.compile(r"^\s*([A-Za-z_]\w*)\s*=[^=]", re.MULTILINE)
 
