@@ -5,6 +5,10 @@
     "specificOptions": [],
     "scriptsWorkOrders": [
         {
+            "file": "mist_4_5_126.lua",
+            "mnemonic": "mist"
+        },
+        {
             "file": "Moose.lua",
             "mnemonic": "moose"
         },
