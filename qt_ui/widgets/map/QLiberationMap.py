@@ -35,10 +35,14 @@ class QLiberationMap(QWebEngineView):
         self.setMinimumSize(800, 600)
 
         self.page = LoggingWebPage(self)
+        settings = self.page.settings()
         # Required to allow "cross-origin" access from file:// scoped canvas.html to the
         # localhost HTTP backend.
-        self.page.settings().setAttribute(
+        settings.setAttribute(
             QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, True
+        )
+        settings.setAttribute(
+            QWebEngineSettings.WebAttribute.LocalContentCanAccessFileUrls, True
         )
 
         if dev:
