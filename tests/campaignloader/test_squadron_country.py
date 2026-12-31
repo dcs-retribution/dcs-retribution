@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from typing import Any, Optional, cast
 
 import pytest
-from dcs.countries import Greece, Israel, UK, USA
+from dcs.countries import CombinedJointTaskForcesBlue, Greece, Israel, Russia, UK, USA
 
 from game.campaignloader.campaignairwingconfig import SquadronConfig
 from game.campaignloader.squadrondefgenerator import SquadronDefGenerator
@@ -34,13 +34,29 @@ def _def(country_id: int) -> Any:
     )
 
 
-def _assigner(defs: list[Any], nations: list[Any]) -> DefaultSquadronAssigner:
+def _assigner(
+    defs: list[Any], nations: list[Any], blocked: Optional[set[int]] = None
+) -> DefaultSquadronAssigner:
     assigner = DefaultSquadronAssigner.__new__(DefaultSquadronAssigner)
     assigner.air_wing = cast(Any, SimpleNamespace(squadron_defs={"F-16C": defs}))
-    assigner.coalition = cast(
-        Any, SimpleNamespace(faction=SimpleNamespace(squadron_countries=nations))
+    faction = SimpleNamespace(
+        country=CombinedJointTaskForcesBlue(), squadron_countries=nations
     )
+    assigner.coalition = cast(Any, SimpleNamespace(faction=faction))
+    assigner.blocked_country_ids = blocked or set()
     return assigner
+
+
+def _coalition(is_blue: bool, country: Any, squadron_countries: list[Any]) -> Any:
+    return SimpleNamespace(
+        player=SimpleNamespace(is_blue=is_blue),
+        faction=SimpleNamespace(country=country),
+        air_wing=SimpleNamespace(
+            iter_squadrons=lambda: [
+                SimpleNamespace(country=c) for c in squadron_countries
+            ]
+        ),
+    )
 
 
 def _pick(assigner: DefaultSquadronAssigner, config: SquadronConfig) -> Any:
@@ -89,12 +105,58 @@ def test_task_fallback_follows_faction_list() -> None:
 
 def test_pin_stamps_the_country() -> None:
     squadron_def = _def(Israel.id)
-    DefaultSquadronAssigner.override_squadron_defaults(squadron_def, _config("USA"))
+    _assigner([], []).override_squadron_defaults(squadron_def, _config("USA"))
     assert squadron_def.country.id == USA.id
 
 
-def test_generated_squadron_uses_first_listed_nation() -> None:
-    faction = SimpleNamespace(country=Greece(), squadron_countries=[USA()])
+def test_red_skips_nations_blue_already_uses() -> None:
+    blue = _coalition(True, USA(), [USA(), UK()])
+    red = SimpleNamespace(player=SimpleNamespace(is_blue=False), opponent=blue)
+    assigner = DefaultSquadronAssigner.__new__(DefaultSquadronAssigner)
+    assigner.coalition = cast(Any, red)
+    assert assigner.countries_taken_by_opponent() == {USA.id, UK.id}
+
+
+def test_blue_skips_only_reds_faction_country() -> None:
+    red = _coalition(False, Russia(), [Greece()])
+    blue = SimpleNamespace(player=SimpleNamespace(is_blue=True), opponent=red)
+    assigner = DefaultSquadronAssigner.__new__(DefaultSquadronAssigner)
+    assigner.coalition = cast(Any, blue)
+    assert assigner.countries_taken_by_opponent() == {Russia.id}
+
+
+def test_faction_list_skips_blocked_nations() -> None:
+    defs = [_def(USA.id), _def(UK.id)]
+    assigner = _assigner(defs, [USA(), UK()], blocked={USA.id})
+    for _ in range(20):
+        assert _pick(assigner, _config()).country.id == UK.id
+
+
+def test_blocked_pin_is_ignored() -> None:
+    defs = [_def(USA.id), _def(Greece.id)]
+    assigner = _assigner(defs, [Greece()], blocked={USA.id})
+    assert _pick(assigner, _config("USA")).country.id == Greece.id
+    squadron_def = _def(Israel.id)
+    assigner.override_squadron_defaults(squadron_def, _config("USA"))
+    assert squadron_def.country.id == Israel.id
+
+
+def test_generated_country_skips_blocked_nations() -> None:
+    assigner = _assigner([], [USA(), UK()], blocked={USA.id})
+    assert assigner.generated_country(_config()).id == UK.id
+    all_blocked = _assigner([], [USA()], blocked={USA.id})
+    assert all_blocked.generated_country(_config()).id == CombinedJointTaskForcesBlue.id
+
+
+def test_sanitized_faction_ignores_its_list() -> None:
+    assigner = _assigner([_def(USA.id), _def(Greece.id)], [USA()])
+    assigner.coalition.faction.country = Russia()
+    assert assigner.nation_preference(_config()) == []
+    assert assigner.generated_country(_config()).id == Russia.id
+
+
+def _generate(faction_country: Any, country: Any = None) -> Any:
+    faction = SimpleNamespace(country=faction_country, squadron_countries=[USA()])
     generator = SquadronDefGenerator(cast(Any, faction))
     aircraft = SimpleNamespace(iter_task_capabilities=lambda: [])
     with pytest.MonkeyPatch.context() as patch:
@@ -103,5 +165,17 @@ def test_generated_squadron_uses_first_listed_nation() -> None:
             lambda aircraft: None,
         )
         patch.setattr(generator, "random_nickname", lambda: "Nick")
-        squadron_def = generator.generate_for_aircraft(cast(Any, aircraft))
-    assert squadron_def.country.id == USA.id
+        return generator.generate_for_aircraft(cast(Any, aircraft), country)
+
+
+def test_generated_squadron_uses_first_listed_nation() -> None:
+    assert _generate(CombinedJointTaskForcesBlue()).country.id == USA.id
+
+
+def test_generated_squadron_uses_sanitized_faction_country() -> None:
+    # sanitize_sides moved this CJTF faction onto Russia; its list no longer applies.
+    assert _generate(Russia()).country.id == Russia.id
+
+
+def test_generated_squadron_takes_the_given_country() -> None:
+    assert _generate(CombinedJointTaskForcesBlue(), UK()).country.id == UK.id
