@@ -110,7 +110,7 @@ class PackageBuilder:
         ):
             if airfield.captured != self.is_player:
                 continue
-            if airfield == arrival:
+            if airfield == arrival:  # type: ignore[unreachable]
                 continue
             if not airfield.can_operate(aircraft):
                 continue

@@ -39,7 +39,8 @@ class UnitProperty(Generic[ValueT]):
                 msg = f"Skipping property '{name}' for '{unit_type.id}': default value is None."
                 logging.warning(msg)
                 continue
-            yield cls.property_from(attr, unit_type.property_defaults[name])
+            if isinstance(attr, bool) or isinstance(attr, int):
+                yield cls.property_from(attr, unit_type.property_defaults[name])
 
     @classmethod
     def property_from(cls, attr: Type[ValueT], default: ValueT) -> UnitProperty[ValueT]:
