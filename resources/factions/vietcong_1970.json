@@ -2,20 +2,21 @@
   "country": "Vietnam",
   "name": "Viet Cong 1970",
   "authors": "Ghosti",
-  "description": "<p>National Liberation Front of South Vietnam during the Vietnam War from 1965 to 1975. Includes air units of the PAVN/VPAF. Requires the OH-6 Vietnam Asset Pack.</p>",
+  "description": "<p>National Liberation Front of South Vietnam during the Vietnam War from 1965 to 1975. Includes air units of the PAVN/VPAF. Requires TeTeT's Vietnam War Vessels (includes the Vietnam Asset Pack/VAP).</p>",
   "locales": [
     "vi_Vn"
   ],
   "aircrafts": [
     "Mi-8MTV2 Hip",
     "MiG-19P Farmer-B",
-    "MiG-21bis Fishbed-N"
+    "MiG-21bis Fishbed-N",
+    "MiG-17F Fresco-C"
   ],
   "awacs": [],
   "tankers": [],
   "frontline_units": [
     "PT-76",
-    "VAP VC Zil 130 Armed",
+    "VAP VC Zil 130",
     "VAP VC Bicycle AK",
     "VAP VC MG Nest",
     "VAP VC Bunker"
@@ -40,7 +41,7 @@
     "Boat Schnellboot type S130"
   ],
   "air_defense_units": [
-    "VAP VC Zis 150 AAA",
+    "VAP VC ZiS-150 AA Type 96",
     "S-60 57mm",
     "ZSU-57-2 'Sparka'",
     "AAA ZU-23 Emplacement",
@@ -48,7 +49,7 @@
     "ZSU-23-4 Shilka"
   ],
   "requirements": {
-    "OH-6 Vietnam Asset Pack": "https://github.com/tobi-be/DCS-OH-6A"
+    "Vietnam War Vessels (includes VAP assets)": "https://github.com/tspindler-cms/tetet-vwv/releases"
   },
   "doctrine": "coldwar"
 }

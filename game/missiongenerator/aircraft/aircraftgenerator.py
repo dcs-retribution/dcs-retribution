@@ -25,6 +25,7 @@ from game.ato.flightstate import Completed, WaitingForStart
 from game.ato.flighttype import FlightType
 from game.ato.package import Package
 from game.ato.starttype import StartType
+from game.missiongenerator.countryassigner import CountryAssigner
 from game.missiongenerator.missiondata import MissionData
 from game.radio.radios import RadioRegistry
 from game.radio.tacan import TacanRegistry
@@ -64,6 +65,7 @@ class AircraftGenerator:
         ground_spawns_roadbase: dict[ControlPoint, list[Tuple[StaticGroup, Point]]],
         ground_spawns_large: dict[ControlPoint, list[Tuple[StaticGroup, Point]]],
         ground_spawns: dict[ControlPoint, list[Tuple[StaticGroup, Point]]],
+        country_assigner: CountryAssigner,
     ) -> None:
         self.mission = mission
         self.settings = settings
@@ -79,6 +81,7 @@ class AircraftGenerator:
         self.ground_spawns_roadbase = ground_spawns_roadbase
         self.ground_spawns_large = ground_spawns_large
         self.ground_spawns = ground_spawns
+        self.country_assigner = country_assigner
 
         self.ewrj_package_dict: Dict[int, List[FlyingGroup[Any]]] = {}
         self.ewrj = settings.plugins.get("ewrj")
@@ -104,9 +107,25 @@ class AircraftGenerator:
             for parking_slot in cp.parking_slots:
                 parking_slot.unit_id = None
 
+    def _prioritized_packages(self, ato: AirTaskingOrder) -> List[Package]:
+        """Returns the packages in the order they should be generated."""
+        return sorted(
+            ato.packages,
+            key=lambda p: (
+                (
+                    1
+                    if any(
+                        f.flight_type in [FlightType.AEWC, FlightType.REFUELING]
+                        for f in p.flights
+                    )
+                    else 0
+                ),
+                p.time_over_target,
+            ),
+        )
+
     def generate_flights(
         self,
-        country: Country,
         ato: AirTaskingOrder,
         dynamic_runways: Dict[str, RunwayData],
     ) -> None:
@@ -114,17 +133,18 @@ class AircraftGenerator:
 
         Aircraft generation is done by walking the ATO and spawning each flight in turn.
         After the flight is generated the group is added to the UnitMap so aircraft
-        deaths can be tracked.
+        deaths can be tracked. Each flight spawns under its squadron's DCS country
+        (resolved by ``CountryAssigner``) so mixed-nation sides get nation-specific
+        voiceovers/comms (#627).
 
         Args:
-            country: The country from the mission to use for this ATO.
             ato: The ATO to spawn aircraft for.
             dynamic_runways: Runway data for carriers and FARPs.
         """
         self._reserve_frequencies_and_tacan(ato)
         self.mission_data.packages.clear()
 
-        for package in reversed(sorted(ato.packages, key=lambda x: x.time_over_target)):
+        for package in reversed(self._prioritized_packages(ato)):
             logging.info(f"Generating package for target: {package.target.name}")
             if not package.flights:
                 continue
@@ -137,6 +157,7 @@ class AircraftGenerator:
                         flight.return_pilots_and_aircraft()
                         continue
                     logging.info(f"Generating flight: {flight.unit_type}")
+                    country = self.country_assigner.for_squadron(flight.squadron)
                     group = self.create_and_configure_flight(
                         flight, country, dynamic_runways
                     )
@@ -194,21 +215,15 @@ class AircraftGenerator:
                         ):
                             break
 
-    def spawn_unused_aircraft(
-        self, player_country: Country, enemy_country: Country
-    ) -> None:
+    def spawn_unused_aircraft(self) -> None:
         for control_point in self.game.theater.controlpoints:
             if not (
                 isinstance(control_point, Airfield) or isinstance(control_point, Fob)
             ):
                 continue
 
-            if control_point.captured:
-                country = player_country
-            else:
-                country = enemy_country
-
             for squadron in control_point.squadrons:
+                country = self.country_assigner.for_squadron(squadron)
                 try:
                     self._spawn_unused_for(squadron, country)
                 except NoParkingSlotError:
@@ -220,12 +235,12 @@ class AircraftGenerator:
             squadron.location, Fob
         )
         if (
-            squadron.coalition.player
+            squadron.coalition.player.is_blue
             and self.game.settings.perf_disable_untasked_blufor_aircraft
         ):
             return
         elif (
-            not squadron.coalition.player
+            squadron.coalition.player.is_red
             and self.game.settings.perf_disable_untasked_opfor_aircraft
         ):
             return
@@ -257,7 +272,7 @@ class AircraftGenerator:
             ).create_idle_aircraft()
             if group:
                 if (
-                    not squadron.coalition.player
+                    squadron.coalition.player.is_red
                     and squadron.aircraft.flyable
                     and (
                         self.game.settings.enable_squadron_pilot_limits
@@ -366,7 +381,9 @@ class AircraftGenerator:
             and (
                 not self.need_ecm
                 or flight.any_member_has_weapon_of_type(WeaponType.JAMMER)
+                or flight.any_member_has_weapon_of_type(WeaponType.OFFENSIVE_JAMMER)
                 or flight.squadron.aircraft.has_built_in_ecm
+                or flight.squadron.aircraft.has_built_in_jamming
             )
         ):
             self.ewrj_package_dict[id(flight.package)].append(group)

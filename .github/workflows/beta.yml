@@ -1,0 +1,263 @@
+name: Beta
+
+# Publishes the next beta (vX.Y.Z-beta.N prerelease) from a test/X.Y branch, cutting
+# the branch from dev the first time. See docs/dev/releasing.md.
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: >-
+          Test branch to build, e.g. test/1.6. Blank: the branch of the beta waiting
+          for release, or a new test/X.Y cut from dev if there is none.
+        type: string
+        default: ""
+      sync_with_dev:
+        description: Fast-forward the test branch to dev first (fails if the branch has commits dev doesn't)
+        type: boolean
+        default: false
+
+concurrency:
+  group: release-train
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    name: Resolve beta
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.plan.outputs.sha }}
+      branch: ${{ steps.plan.outputs.branch }}
+      push: ${{ steps.plan.outputs.push }}
+      version: ${{ steps.plan.outputs.version }}
+      number: ${{ steps.plan.outputs.number }}
+      tag: ${{ steps.plan.outputs.tag }}
+      previous: ${{ steps.plan.outputs.previous }}
+      bump-dev: ${{ steps.plan.outputs.bump-dev }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          filter: blob:none
+
+      # Only decides what to build. The branch moves in the publish job, once lint,
+      # tests and the build have passed, so a failed run changes nothing.
+      - name: Resolve branch, version and beta number
+        id: plan
+        env:
+          INPUT_BRANCH: ${{ inputs.branch }}
+          SYNC: ${{ inputs.sync_with_dev }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          release() { python3 .github/scripts/release.py "$@"; }
+          fail() { echo "::error::$1"; exit 1; }
+
+          dev_sha=$(git rev-parse "origin/$DEFAULT_BRANCH")
+          dev_version=$(git show "$dev_sha:game/version.py" | release version -)
+
+          branch="$INPUT_BRANCH"
+          if [ -z "$branch" ]; then
+            line=$(git tag -l | release open-line)
+            branch="test/${line:-$dev_version}"
+            branch="${branch%.*}"
+          fi
+          [[ "$branch" =~ ^test/[0-9]+\.[0-9]+$ ]] \
+            || fail "Betas are built from test/X.Y branches; '$branch' isn't one."
+
+          push=""
+          if git rev-parse --verify --quiet "refs/remotes/origin/$branch" > /dev/null; then
+            sha=$(git rev-parse "origin/$branch")
+            if [ "$SYNC" = "true" ] && [ "$sha" != "$dev_sha" ]; then
+              git merge-base --is-ancestor "$sha" "$dev_sha" \
+                || fail "$branch has commits that $DEFAULT_BRANCH doesn't, so it can't be fast-forwarded. Cherry-pick what it needs instead."
+              sha="$dev_sha"
+              push="Fast-forwarded \`$branch\` to \`$DEFAULT_BRANCH\` (${dev_sha:0:8})."
+            fi
+          else
+            sha="$dev_sha"
+            push="Cut \`$branch\` from \`$DEFAULT_BRANCH\` at ${dev_sha:0:8}."
+          fi
+
+          version=$(git show "$sha:game/version.py" | release version -)
+          [ "$branch" = "test/${version%.*}" ] \
+            || fail "That commit is version $version (game/version.py), which belongs on test/${version%.*}, not $branch."
+          git show "$sha:changelog.md" | release notes "$version" - > /dev/null \
+            || fail "changelog.md needs a '# Retribution v$version' section with entries."
+          built=$(git tag --points-at "$sha" | grep -E -- '-beta\.[0-9]+$' || true)
+          [ -z "$built" ] \
+            || fail "$branch (${sha:0:8}) was already published as $built. Push or cherry-pick a change to $branch first, or pass sync_with_dev."
+          beta=$(git tag -l | release next-beta "$version")
+
+          # Dev moves on once a test branch carries its version (not for hotfixes).
+          bump=false
+          if [ "$dev_version" = "$version" ] && [ "${version##*.}" = "0" ]; then bump=true; fi
+          {
+            echo "sha=$sha"
+            echo "branch=$branch"
+            echo "push=$push"
+            echo "version=$version"
+            echo "$beta"
+            echo "bump-dev=$bump"
+          } >> "$GITHUB_OUTPUT"
+          echo "Building **$(grep '^tag=' <<< "$beta" | cut -d= -f2)** from \`$branch\` (${sha:0:8}). ${push}" >> "$GITHUB_STEP_SUMMARY"
+
+  lint:
+    needs: [prepare]
+    uses: ./.github/workflows/lint.yml
+    with:
+      ref: ${{ needs.prepare.outputs.sha }}
+
+  test:
+    needs: [prepare]
+    uses: ./.github/workflows/test.yml
+    with:
+      ref: ${{ needs.prepare.outputs.sha }}
+
+  package:
+    needs: [prepare]
+    uses: ./.github/workflows/package.yml
+    with:
+      ref: ${{ needs.prepare.outputs.sha }}
+      channel: beta.${{ needs.prepare.outputs.number }}
+
+  publish:
+    name: Publish beta
+    needs: [prepare, lint, test, package]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      # An optional PAT or app token for when GITHUB_TOKEN may not move refs past
+      # workflow changes. See docs/dev/releasing.md.
+      GH_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
+      GH_REPO: ${{ github.repository }}
+      SHA: ${{ needs.prepare.outputs.sha }}
+      BRANCH: ${{ needs.prepare.outputs.branch }}
+      PUSH: ${{ needs.prepare.outputs.push }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+      NUMBER: ${{ needs.prepare.outputs.number }}
+      TAG: ${{ needs.prepare.outputs.tag }}
+      PREVIOUS: ${{ needs.prepare.outputs.previous }}
+      BUILD: ${{ needs.package.outputs.build-number }}
+      SHORT_SHA: ${{ needs.package.outputs.git-sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          token: ${{ secrets.RELEASE_TOKEN || github.token }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: dcs-retribution
+
+      - name: Write release notes
+        run: |
+          {
+            echo "**Beta $NUMBER of v$VERSION**: build $BUILD ($SHORT_SHA) from \`$BRANCH\`."
+            echo
+            echo "A release candidate for testing. Back up your saves first: a save opened in a newer build may not load in an older one."
+            echo "When reporting a bug, include the version from the window title."
+            if [[ "$PREVIOUS" == *-beta.* ]]; then
+              echo
+              echo "## Changes since $PREVIOUS"
+              echo
+              git log --no-merges --format='* %s (%h)' "$PREVIOUS..$SHA"
+            fi
+            if [ -n "$PREVIOUS" ]; then
+              echo
+              echo "[Full diff since $PREVIOUS](https://github.com/$GH_REPO/compare/$PREVIOUS...$TAG)"
+            fi
+            echo
+            echo "## Changelog for v$VERSION"
+            echo
+            git show "$SHA:changelog.md" | python3 .github/scripts/release.py notes "$VERSION" -
+          } > notes.md
+          cat notes.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Cut or fast-forward the test branch
+        if: needs.prepare.outputs.push != ''
+        run: |
+          # Not forced: refused if someone pushed to the branch during the run.
+          if ! git push origin "$SHA:refs/heads/$BRANCH"; then
+            echo "::error::Couldn't push $BRANCH. If it moved during the run, run Beta again. If GitHub refused because the push includes workflow changes, add a RELEASE_TOKEN secret, or push it yourself: git push upstream $SHA:refs/heads/$BRANCH"
+            exit 1
+          fi
+          echo "$PUSH" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish beta release
+        run: |
+          asset="dcs-retribution.$TAG.zip"
+          mv dcs-retribution.zip "$asset"
+          gh release create "$TAG" "$asset" --target "$SHA" --prerelease \
+            --title "Retribution $TAG" --notes-file notes.md
+
+      - name: Send status to Discord
+        # Best effort: a webhook failure shouldn't fail the run and skip later jobs.
+        continue-on-error: true
+        if: github.repository == 'dcs-retribution/dcs-retribution'
+        uses: stegzilla/discord-notify@v2
+        with:
+          webhook_url: ${{ secrets.discord_webhook_betas }}
+          title: "Beta ${{ needs.prepare.outputs.tag }} available!"
+          message: "**Version:** v${{ needs.package.outputs.version }}\n**Download:**\nhttps://github.com/${{ github.repository }}/releases/tag/${{ needs.prepare.outputs.tag }}"
+          include_image: true
+          avatar_url: https://github.githubassets.com/images/modules/logos_page/GitHub-Mark.png
+          username: GitHub Build Notifier
+
+  bump-dev:
+    name: Move dev to the next version
+    needs: [prepare, publish]
+    # Once the beta branch exists, dev is building the next minor version.
+    if: needs.prepare.outputs.bump-dev == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      # PRs opened with GITHUB_TOKEN don't trigger CI; a RELEASE_TOKEN's PRs do.
+      GH_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+      BRANCH: ${{ needs.prepare.outputs.branch }}
+      TAG: ${{ needs.prepare.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          token: ${{ secrets.RELEASE_TOKEN || github.token }}
+
+      - name: Open "Prepare for next version" PR
+        run: |
+          next=$(python3 .github/scripts/release.py bump-next)
+          pr_branch="prepare/v$next"
+          # A PR from this branch, open or closed, means this was already done.
+          if [ -n "$(gh pr list --head "$pr_branch" --state all --json number --jq '.[].number')" ]; then
+            echo "A PR from \`$pr_branch\` already exists." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          # The branch survives a run whose `gh pr create` failed; reuse it.
+          if ! git ls-remote --exit-code --heads origin "$pr_branch" > /dev/null; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git switch -c "$pr_branch"
+            git commit -am "Prepare for v$next"
+            git push origin "$pr_branch"
+          fi
+          cat > body.md <<EOF
+          \`$BRANCH\` was cut for $TAG, so \`$DEFAULT_BRANCH\` now builds v$next. This PR:
+
+          - sets \`game/version.py\` to $next, so nightlies show v$next and can't be mistaken for v$VERSION betas
+          - opens a \`# Retribution v$next\` section in \`changelog.md\` for changes merged from now on
+          - updates the release and copyright year in \`docs/conf.py\`
+
+          Merge it soon: until it's merged, new changelog entries land under v$VERSION, which has already branched.
+          Fixes that should ship in v$VERSION also need cherry-picking to \`$BRANCH\`.
+
+          Opened by the Beta workflow. If no checks ran, close and reopen the PR to start them.
+          EOF
+          gh pr create --base "$DEFAULT_BRANCH" --head "$pr_branch" \
+            --title "Prepare for v$next" --body-file body.md

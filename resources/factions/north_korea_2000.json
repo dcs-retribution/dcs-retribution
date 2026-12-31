@@ -11,6 +11,7 @@
     "MiG-19P Farmer-B",
     "MiG-21bis Fishbed-N",
     "MiG-23MLD Flogger-K",
+    "MIG-29-FULCRUM",
     "MiG-29A Fulcrum-A"
   ],
   "awacs": [
@@ -61,7 +62,6 @@
   "air_defense_units": [
     "EWR 1L13",
     "EWR 55G6",
-    "SAM SA-5 S-200 ST-68U \"Tin Shield\" SR",
     "SA-9 Strela",
     "SA-13 Gopher (9K35 Strela-10M3)",
     "ZSU-57-2 'Sparka'",

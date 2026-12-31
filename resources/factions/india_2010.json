@@ -12,6 +12,7 @@
     "Mi-8MTV2 Hip",
     "MiG-21bis Fishbed-N",
     "MiG-27K Flogger-J2",
+    "MIG-29-FULCRUM",
     "MiG-29S Fulcrum-C",
     "Mirage 2000-5",
     "Mirage 2000C",
@@ -59,7 +60,6 @@
   "air_defense_units": [
     "EWR 1L13",
     "EWR 55G6",
-    "SAM SA-5 S-200 ST-68U \"Tin Shield\" SR",
     "SAM SA-8 Osa \"Gecko\" TEL",
     "SA-9 Strela",
     "SA-13 Gopher (9K35 Strela-10M3)",

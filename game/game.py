@@ -4,17 +4,22 @@ import itertools
 import logging
 import math
 from collections.abc import Iterator
+from copy import deepcopy
 from datetime import date, datetime, time, timedelta
 from enum import Enum
-from typing import Any, List, TYPE_CHECKING, Type, Union, cast
+from typing import Any, List, Optional, TYPE_CHECKING, Union, cast
 from uuid import UUID
 
-from dcs.countries import Switzerland, USAFAggressors, UnitedNationsPeacekeepers
+from dcs.countries import (
+    Switzerland,
+    USAFAggressors,
+    UnitedNationsPeacekeepers,
+    country_dict,
+)
 from dcs.country import Country
 from dcs.mapping import Point
 from dcs.task import CAP, CAS, PinpointStrike
 from dcs.vehicles import AirDefence
-from faker import Faker
 
 from game.ato.closestairfields import ObjectiveDistanceCache
 from game.ground_forces.ai_ground_planner import GroundPlanner
@@ -32,7 +37,8 @@ from .infos.information import Information
 from .lasercodes.lasercoderegistry import LaserCodeRegistry
 from .profiling import logged_duration
 from .settings import Settings
-from .theater import ConflictTheater
+from .spatialindex import LiveUnitIndex
+from .theater import ConflictTheater, Player
 from .theater.bullseye import Bullseye
 from .theater.theatergroundobject import (
     EwrGroundObject,
@@ -49,6 +55,7 @@ if TYPE_CHECKING:
     from .navmesh import NavMesh
     from .sim import GameUpdateEvents
     from .squadrons import AirWing
+    from .theater import ControlPoint
     from .threatzones import ThreatZones
 
 COMMISION_UNIT_VARIETY = 4
@@ -105,9 +112,11 @@ class Game:
         settings: Settings,
         player_budget: float,
         enemy_budget: float,
+        campaign_name: Optional[str] = None,
     ) -> None:
         self.settings = settings
         self.theater = theater
+        self.campaign_name = campaign_name
         self.turn = 0
         # NB: This is the *start* date. It is never updated.
         self.date = date(start_date.year, start_date.month, start_date.day)
@@ -138,8 +147,11 @@ class Game:
         self.conditions = self.generate_conditions(forced_time=start_time)
 
         self.sanitize_sides(player_faction, enemy_faction)
-        self.blue = Coalition(self, player_faction, player_budget, player=True)
-        self.red = Coalition(self, enemy_faction, enemy_budget, player=False)
+        self.blue = Coalition(self, player_faction, player_budget, player=Player.BLUE)
+        self.red = Coalition(self, enemy_faction, enemy_budget, player=Player.RED)
+        neutral_faction = deepcopy(player_faction)
+        neutral_faction.country = self.neutral_country
+        self.neutral = Coalition(self, neutral_faction, 0, player=Player.NEUTRAL)
         self.blue.set_opponent(self.red)
         self.red.set_opponent(self.blue)
 
@@ -163,6 +175,11 @@ class Game:
 
     def __setstate__(self, state: dict[str, Any]) -> None:
         self.__dict__.update(state)
+        # Heal carcass lists bloated by old saves. Guarded like laser_code_registry
+        # below: __destroyed_units postdates the oldest saves, so a pre-2020 save
+        # arrives without it and must not AttributeError here.
+        if hasattr(self, "_Game__destroyed_units"):
+            self._dedup_destroyed_units()
         if not hasattr(self, "laser_code_registry"):
             self.laser_code_registry = LaserCodeRegistry()
             for front_line in self.theater.conflicts():
@@ -178,10 +195,10 @@ class Game:
     def point_in_world(self, x: float, y: float) -> Point:
         return Point(x, y, self.theater.terrain)
 
-    def ato_for(self, player: bool) -> AirTaskingOrder:
+    def ato_for(self, player: Player) -> AirTaskingOrder:
         return self.coalition_for(player).ato
 
-    def transit_network_for(self, player: bool) -> TransitNetwork:
+    def transit_network_for(self, player: Player) -> TransitNetwork:
         return self.coalition_for(player).transit_network
 
     def generate_conditions(self, forced_time: time | None = None) -> Conditions:
@@ -209,32 +226,55 @@ class Game:
             else:
                 enemy_faction.country = country_with_name("Russia")
 
-    def faction_for(self, player: bool) -> Faction:
+    def faction_for(self, player: Player) -> Faction:
         return self.coalition_for(player).faction
 
-    def faker_for(self, player: bool) -> Faker:
-        return self.coalition_for(player).faker
-
-    def air_wing_for(self, player: bool) -> AirWing:
+    def air_wing_for(self, player: Player) -> AirWing:
         return self.coalition_for(player).air_wing
 
     @property
-    def neutral_country(self) -> Type[Country]:
-        """Return the best fitting country that can be used as neutral faction in the generated mission"""
-        countries_in_use = {self.red.faction.country, self.blue.faction.country}
-        if UnitedNationsPeacekeepers not in countries_in_use:
-            return UnitedNationsPeacekeepers
-        elif Switzerland.name not in countries_in_use:
-            return Switzerland
-        else:
-            return USAFAggressors
+    def neutral_country(self) -> Country:
+        """Return the best fitting country to use for the neutral coalition.
 
-    def coalition_for(self, player: bool) -> Coalition:
-        if player:
+        Returns the first candidate whose id is not already claimed by a
+        belligerent. The in-use set spans every squadron's own country (#627
+        per-squadron countries), not just the two faction primaries, so a CJTF
+        side that fields e.g. a Swiss or UN squadron does not also hand that
+        nation to the neutral coalition -- which would place one country on two
+        coalitions (an unloadable .miz) and misfile neutral statics / break DCS
+        capture triggers keyed on neutral membership. Membership is tested by id,
+        which is pydcs's own equality key for ``Country`` (``Country.__eq__`` and
+        ``__hash__`` are by ``id``).
+        """
+        ids_in_use = {self.red.faction.country.id, self.blue.faction.country.id}
+        for coalition in (self.blue, self.red):
+            for squadron in coalition.air_wing.iter_squadrons():
+                ids_in_use.add(squadron.country.id)
+        for candidate in (UnitedNationsPeacekeepers, Switzerland, USAFAggressors):
+            if candidate.id not in ids_in_use:
+                return candidate()
+        # Every preferred neutral is claimed by a belligerent (e.g. a USAF
+        # Aggressors red faction against a blue CJTF fielding UN and Swiss
+        # squadrons). Returning a claimed country would place one nation on two
+        # coalitions -- the unloadable .miz this property exists to prevent -- so
+        # scan the full pydcs country list for any unclaimed nation instead.
+        for country_id in sorted(country_dict):
+            if country_id not in ids_in_use:
+                return country_dict[country_id]()
+        raise RuntimeError(
+            "No neutral country available: every pydcs country is claimed by a "
+            "belligerent"
+        )
+
+    def coalition_for(self, player: Player) -> Coalition:
+        if player.is_neutral:
+            return self.neutral
+        elif player.is_blue:
             return self.blue
-        return self.red
+        else:
+            return self.red
 
-    def adjust_budget(self, amount: float, player: bool) -> None:
+    def adjust_budget(self, amount: float, player: Player) -> None:
         self.coalition_for(player).adjust_budget(amount)
 
     def on_load(self, game_still_initializing: bool = False) -> None:
@@ -295,11 +335,19 @@ class Game:
         # since the coalition-specific finalization handles transit network updates and
         # transfer processing. If in the other order, units may be delivered to captured
         # bases, and freshly delivered units will spawn one leg through their journey.
-        self.blue.end_turn()
-        self.red.end_turn()
+        self.blue.end_turn(events)
+        self.red.end_turn(events)
 
         for control_point in self.theater.controlpoints:
-            control_point.process_turn(self)
+            control_point.process_turn(self, events)
+
+        # Movable ship TGOs snap to their destination and re-parent to the
+        # nearest friendly CP. Runs after captures are committed (process_results
+        # precedes pass_turn -> finish_turn), so re-parenting sees post-capture
+        # ownership.
+        from game.theater.shipmovement import move_and_reparent_ships
+
+        move_and_reparent_ships(self.theater.controlpoints)
 
         if not skipped:
             for cp in self.theater.player_points():
@@ -444,10 +492,16 @@ class Game:
             self.compute_threat_zones(events)
 
         # Plan Coalition specific turn
+        # Reconcile motorpool projections with the current reserve before either
+        # coalition plans, so both sides snapshot up-to-date strike targets. This
+        # publishes the reconciled TGOs even when no browser is connected because
+        # the event batch is emitted by the caller.
+        self.refresh_motorpools(*self.theater.controlpoints, events=events)
+
         if for_blue:
-            self.blue.initialize_turn(self.turn == 0 and squadrons_start_full)
+            self.blue.initialize_turn(self.turn == 0 and squadrons_start_full, events)
         if for_red:
-            self.red.initialize_turn(self.turn == 0 and squadrons_start_full)
+            self.red.initialize_turn(self.turn == 0 and squadrons_start_full, events)
 
         # Plan GroundWar
         self.ground_planners = {}
@@ -462,6 +516,65 @@ class Game:
             self.compute_unculled_zones(events)
 
         events.begin_new_turn()
+
+    def refresh_motorpools(
+        self,
+        *control_points: ControlPoint,
+        events: GameUpdateEvents,
+        replan_opposing_coalition: bool = False,
+    ) -> bool:
+        """Reconciles motorpool projections on the game thread and marks the
+        affected TGOs for publication.
+
+        API payload building never reconciles, so this must be called at every
+        genuine mid-turn entry point that changes a control point's reserve or
+        pending orders. Publishing the event batch remains the caller's job.
+
+        Args:
+            control_points: The control points whose motorpools changed.
+            events: Event batch to mark the reconciled TGOs in.
+            replan_opposing_coalition: True for mid-turn armor changes that may
+                have invalidated an enemy strike package. Replans only the
+                coalition opposing the affected control points, and only when
+                its ATO currently packages a mission against one of their
+                motorpools. A replan clears and rebuilds the entire ATO, so the
+                player's ATO is never replanned here; end-of-turn changes must
+                not replan because only part of the theater has processed.
+
+        Returns:
+            True if an opposing coalition's ATO was replanned, so UI models
+            holding that ATO must be reset.
+        """
+        from game.missiongenerator.motorpoolpopulator import MotorpoolPopulator
+        from game.theater.theatergroundobject import MotorpoolGroundObject
+
+        points = [cp for cp in control_points if cp.captured is not Player.NEUTRAL]
+        if not points:
+            return False
+        MotorpoolPopulator(self).populate_control_points(points)
+        events.update_motorpools_at(*points)
+        if not replan_opposing_coalition:
+            return False
+
+        replanned = False
+        for point in points:
+            opponent = point.captured.opponent
+            # Blue is always the player coalition, and a replan rebuilds the
+            # whole ATO, so the player's planning is never reset by a transfer
+            # or reserve change.
+            if opponent.is_blue:
+                continue
+            if not any(
+                isinstance(package.target, MotorpoolGroundObject)
+                and package.target.control_point is point
+                for package in self.ato_for(opponent).packages
+            ):
+                continue
+            self.initialize_turn(
+                events, for_red=opponent.is_red, for_blue=opponent.is_blue
+            )
+            replanned = True
+        return replanned
 
     def message(self, title: str, text: str = "") -> None:
         self.informations.append(Information(title, text, turn=self.turn))
@@ -489,7 +602,7 @@ class Game:
         self.current_group_id += 1
         return self.current_group_id
 
-    def compute_transit_network_for(self, player: bool) -> TransitNetwork:
+    def compute_transit_network_for(self, player: Player) -> TransitNetwork:
         return TransitNetworkBuilder(self.theater, player).build()
 
     def compute_threat_zones(self, events: GameUpdateEvents) -> None:
@@ -498,10 +611,10 @@ class Game:
         self.blue.compute_nav_meshes(events)
         self.red.compute_nav_meshes(events)
 
-    def threat_zone_for(self, player: bool) -> ThreatZones:
+    def threat_zone_for(self, player: Player) -> ThreatZones:
         return self.coalition_for(player).threat_zone
 
-    def navmesh_for(self, player: bool) -> NavMesh:
+    def navmesh_for(self, player: Player) -> NavMesh:
         return self.coalition_for(player).nav_mesh
 
     def compute_unculled_zones(self, events: GameUpdateEvents) -> None:
@@ -570,15 +683,95 @@ class Game:
         self.__culling_zones = zones
         events.update_unculled_zones(zones)
 
+    @staticmethod
+    def _carcass_key(data: dict[str, Union[float, str]]) -> tuple[str, int, int]:
+        # (type, x, z) quantized to 1 m identifies one carcass. Statics that
+        # Retribution respawns ALIVE each mission (FARP fuel/ammo depots,
+        # motorpool Garage_A) fire a fresh S_EVENT_DEAD at the same deterministic
+        # spot every time they are bombed; keying on this collapses them to a
+        # single wreck. Type is in the key so adjacent different-type statics
+        # (FARP fuel vs ammo) never merge; 1 m rounding absorbs Lua->JSON float
+        # jitter (distinct same-type statics are always spaced well over a metre).
+        # Precondition: data must carry "x" and "z" (raises KeyError otherwise).
+        # For entries of unknown provenance use _safe_carcass_key instead.
+        return (
+            str(data.get("type", "")),
+            round(cast(float, data["x"])),
+            round(cast(float, data["z"])),
+        )
+
+    @staticmethod
+    def _safe_carcass_key(
+        data: dict[str, Union[float, str]],
+    ) -> tuple[str, int, int] | None:
+        # None for an unkeyable legacy entry (missing/garbled coords). Callers
+        # treat None as "no match", so such entries are never merged nor crash
+        # the dedup scan — matching _dedup's keep-them-untouched behaviour.
+        # OverflowError: round(±inf); ValueError: round(nan); KeyError: no x/z;
+        # TypeError: non-float coord.
+        try:
+            return Game._carcass_key(data)
+        except (KeyError, TypeError, ValueError, OverflowError):
+            return None
+
     def add_destroyed_units(self, data: dict[str, Union[float, str]]) -> None:
         pos = Point(
             cast(float, data["x"]), cast(float, data["z"]), self.theater.terrain
         )
-        if self.theater.is_on_land(pos):
-            self.__destroyed_units.append(data)
+        if not self.theater.is_on_land(pos):
+            return
+        # Bound to one carcass per (type, cell): a respawned-alive static bombed
+        # every mission would otherwise stack a new hidden wreck each turn.
+        # _safe_carcass_key throughout so a garbled coord (missing/inf/nan) never
+        # crashes turn commit; an unkeyable entry (key None) can't be deduped, so
+        # it's just recorded — mirroring _dedup's keep-them-untouched behaviour.
+        key = self._safe_carcass_key(data)
+        if key is not None and any(
+            self._safe_carcass_key(d) == key for d in self.__destroyed_units
+        ):
+            return
+        self.__destroyed_units.append(data)
 
     def get_destroyed_units(self) -> list[dict[str, Union[float, str]]]:
         return self.__destroyed_units
+
+    def _dedup_destroyed_units(self) -> None:
+        # Heal saves written before the insert-path dedup existed: collapse
+        # stacked carcasses to one per (type, cell). First occurrence wins,
+        # order preserved.
+        seen: set[tuple[str, int, int]] = set()
+        deduped: list[dict[str, Union[float, str]]] = []
+        for d in self.__destroyed_units:
+            key = self._safe_carcass_key(d)
+            if key is None:
+                deduped.append(d)  # unkeyable legacy entry: keep it, never dedup
+                continue
+            if key not in seen:
+                seen.add(key)
+                deduped.append(d)
+        self.__destroyed_units = deduped
+
+    def prune_destroyed_units(self, index: LiveUnitIndex) -> None:
+        # Drop any carcass a live unit now occupies: once something alive stands at
+        # a cell, its old wreck-history there is stale (the list is cosmetic-only).
+        # Deleting (vs keeping-hidden) avoids two-husk stacking when a site is
+        # rebuilt as a different type and re-killed. Garbled-coord entries can't be
+        # matched, so they're kept — consistent with _safe_carcass_key.
+        kept: list[dict[str, Union[float, str]]] = []
+        for d in self.__destroyed_units:
+            try:
+                x = cast(float, d["x"])
+                z = cast(float, d["z"])
+                occupied = index.occupied(float(x), float(z))
+            except (KeyError, TypeError, ValueError):
+                # Missing x/z (KeyError) or a non-numeric coord (TypeError/
+                # ValueError) -> unmatchable, keep the entry. Non-finite coords
+                # don't reach here: LiveUnitIndex.occupied is total over floats.
+                kept.append(d)
+                continue
+            if not occupied:
+                kept.append(d)
+        self.__destroyed_units = kept
 
     def position_culled(self, pos: Point) -> bool:
         """
@@ -631,3 +824,10 @@ class Game:
             )
         elif turn_state is TurnState.LOSS:
             self.message("Game Over, you lose. Start a new campaign to continue.")
+
+    def ato_has_clients(self) -> bool:
+        for package in self.blue.ato.packages:
+            for flight in package.flights:
+                if flight.client_count > 0:
+                    return True
+        return False

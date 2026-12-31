@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import logging
 import typing
 from datetime import timedelta
+from itertools import chain
 from typing import TYPE_CHECKING, Any
 
 from dcs.countries import countries_by_name
@@ -13,6 +15,8 @@ from game.ato.flightplans.waypointbuilder import WaypointBuilder
 from game.ato.packagewaypoints import PackageWaypoints
 from game.data.doctrine import MODERN_DOCTRINE, COLDWAR_DOCTRINE, WWII_DOCTRINE
 from game.theater import ParkingType, SeasonalConditions, Airfield
+from game.theater.player import Player
+from game.theater.theatergroundobject import ShipGroundObject
 
 if TYPE_CHECKING:
     from game import Game
@@ -38,14 +42,23 @@ class Migrator:
         self._update_factions()
         self._update_flights()
         self._update_squadrons()
+        self._update_transfers()
         self._release_untasked_flights()
         self._update_weather()
         self._update_tgos()
+        try_set_attr(self.game.settings, "motorpool_enabled", True)
+        try_set_attr(self.game.settings, "motorpool_spawn_cap", 10)
+        self._ensure_motorpool_tgos()
         self._reload_terrain()
-        self._update_theather()
+        self._update_theater()
+        self._update_campaign_name()
 
         # TODO: remove in due time as this is supposedly fixed
         self.game.settings.nevatim_parking_fix = False
+
+        from game.missiongenerator.motorpoolpopulator import MotorpoolPopulator
+
+        MotorpoolPopulator(self.game).populate()
 
     def _update_doctrine(self) -> None:
         doctrines = [
@@ -103,6 +116,7 @@ class Migrator:
             try_set_attr(cp, "helipads_quad", [])
             try_set_attr(cp, "helipads_invisible", [])
             try_set_attr(cp, "ground_spawns_large", [])
+            try_set_attr(cp.preset_locations, "motorpools", [])
             if (
                 cp.dcs_airport and is_sinai and cp.dcs_airport.id == 20
             ):  # fix for Hatzor
@@ -195,6 +209,131 @@ class Migrator:
                 for sdef in sdefs:
                     try_set_attr(sdef, "radio_presets", {})
 
+    def _update_transfers(self) -> None:
+        # Transfers are owned by the coalition whose collections hold them.
+        # Old or corrupted saves can hold the same transfer in both
+        # coalitions, or carry an owner that conflicts with its container;
+        # repair both instead of failing to load.
+        claimed: set[int] = set()
+        for coalition in self.game.coalitions:
+            self._strip_transfers_held_by_other_coalitions(coalition, claimed)
+            self._repair_transfer_owners(coalition)
+            for transfer in self._reachable_transfers(coalition):
+                claimed.add(id(transfer))
+
+    @staticmethod
+    def _reachable_transfers(coalition: Any) -> list[Any]:
+        """Every transfer reachable from the coalition, deduplicated by identity.
+
+        The same object can be referenced by the pending list and by a
+        transport that is carrying it this turn.
+        """
+        transfers = coalition.transfers
+        aliased = chain.from_iterable(c.transfers for c in transfers.convoys)
+        shipped = chain.from_iterable(c.transfers for c in transfers.cargo_ships)
+        seen: set[int] = set()
+        reachable: list[Any] = []
+        for transfer in chain(transfers.pending_transfers, aliased, shipped):
+            if id(transfer) not in seen:
+                seen.add(id(transfer))
+                reachable.append(transfer)
+        return reachable
+
+    def _strip_transfers_held_by_other_coalitions(
+        self, coalition: Any, claimed: set[int]
+    ) -> None:
+        """Remove references to transfers already owned by an earlier coalition.
+
+        The first coalition that holds a transfer keeps it; every reference in
+        this coalition's pending list and transport collections is dropped so
+        the transfer cannot be processed (or duplicated) by both sides.
+        """
+        transfers = coalition.transfers
+        stripped: list[Any] = []
+
+        duplicates = [t for t in transfers.pending_transfers if id(t) in claimed]
+        for transfer in duplicates:
+            logging.info(
+                f"Transfer {transfer} is also held by another coalition; "
+                f"removing the duplicate from the {coalition.player} "
+                "coalition's pending transfers."
+            )
+        stripped.extend(duplicates)
+        transfers.pending_transfers = [
+            t for t in transfers.pending_transfers if id(t) not in claimed
+        ]
+
+        for transport in chain(transfers.convoys, transfers.cargo_ships):
+            riders = [t for t in transport.transfers if id(t) in claimed]
+            if not riders:
+                continue
+            for transfer in riders:
+                logging.info(
+                    f"Transfer {transfer} is also held by another coalition; "
+                    f"removing it from {transport.description()}."
+                )
+            stripped.extend(riders)
+            transport.transfers = [
+                t for t in transport.transfers if id(t) not in claimed
+            ]
+
+        # A stripped transfer must not keep pointing at a transport it is no
+        # longer riding. Only convoys and cargo ships track their riders in a
+        # transfers list, so a pointer at one of this coalition's transports is
+        # stale once the transfer is stripped. Any other transport pointer is
+        # left alone: an Airlift (the kept copy of a duplicated transfer may be
+        # mid-airlift) has no transfers list to inspect, and another
+        # coalition's transport may still validly carry the kept copy.
+        own_transports = list(chain(transfers.convoys, transfers.cargo_ships))
+        for transfer in stripped:
+            transport = transfer.transport
+            if transport is None:
+                continue
+            if not any(transport is t for t in own_transports):
+                continue
+            carrier = self._transport_still_carrying(transfer)
+            if carrier is None:
+                logging.info(
+                    f"Transfer {transfer} no longer has a transport after "
+                    "removing its duplicate; the owning coalition will replan it."
+                )
+                transfer.transport = None
+            elif carrier is not transport:
+                logging.info(
+                    f"Transfer {transfer} is still carried by "
+                    f"{carrier.description()}; restoring its transport."
+                )
+                transfer.transport = carrier
+
+    def _transport_still_carrying(self, transfer: Any) -> Any:
+        """The convoy or cargo ship of any coalition still carrying transfer."""
+        for coalition in self.game.coalitions:
+            for transport in chain(
+                coalition.transfers.convoys, coalition.transfers.cargo_ships
+            ):
+                if any(t is transfer for t in transport.transfers):
+                    return transport
+        return None
+
+    @staticmethod
+    def _repair_transfer_owners(coalition: Any) -> None:
+        """Backfill missing or legacy owners and repair conflicting ones.
+
+        The coalition that holds the transfer wins: a transfer whose persisted
+        owner disagrees with the collections holding it is reassigned to this
+        coalition so loading proceeds instead of failing.
+        """
+        for transfer in Migrator._reachable_transfers(coalition):
+            owner = getattr(transfer, "player", None)
+            if owner is None or isinstance(owner, bool):
+                transfer.player = coalition.player
+            elif owner != coalition.player:
+                logging.info(
+                    f"Transfer {transfer} has owner {owner} but is held by the "
+                    f"{coalition.player} coalition; repairing its owner."
+                )
+                transfer.player = coalition.player
+
     @typing.no_type_check
     def _update_factions(self) -> None:
         for c in self.game.coalitions:
@@ -253,12 +392,61 @@ class Migrator:
         for go in self.game.theater.ground_objects:
             try_set_attr(go, "task", None)
             try_set_attr(go, "hide_on_mfd", False)
+            # Movable-ship state added after some saves were written; pickle
+            # bypasses __init__, so back-fill it or finish_turn's movement pass
+            # raises AttributeError on pre-feature saves.
+            if isinstance(go, ShipGroundObject):
+                try_set_attr(go, "target_position", None)
+
+    def _ensure_motorpool_tgos(self) -> None:
+        from game.data.groups import GroupTask
+        from game.naming import namegen
+        from game.theater.controlpoint import warn_if_motorpool_inside_capture_zone
+        from game.theater.theatergroundobject import MotorpoolGroundObject
+
+        # Motorpools created by this migration in earlier versions were never
+        # registered, so the map could not open them. Register them whether or
+        # not motorpools are enabled, since they stay on the map either way.
+        registry = self.game.db.tgos
+        for cp in self.game.theater.controlpoints:
+            for go in cp.connected_objectives:
+                if (
+                    isinstance(go, MotorpoolGroundObject)
+                    and go.id not in registry.objects
+                ):
+                    registry.add(go.id, go)
+
+        if not self.game.settings.motorpool_enabled:
+            return
+        for cp in self.game.theater.controlpoints:
+            locations = getattr(cp.preset_locations, "motorpools", [])
+            if not locations:
+                continue
+            if any(isinstance(go, MotorpoolGroundObject) for go in cp.ground_objects):
+                continue
+            for location in locations:
+                name = namegen.random_objective_name()
+                warn_if_motorpool_inside_capture_zone(name, location, cp)
+                tgo = MotorpoolGroundObject(
+                    # Codename like every other TGO; the "motorpool" category
+                    # label already says what it is.
+                    name,
+                    location,
+                    cp,
+                    GroupTask.MOTORPOOL,
+                )
+                cp.connected_objectives.append(tgo)
+                registry.add(tgo.id, tgo)
 
     def _reload_terrain(self) -> None:
         t = self.game.theater.terrain
         if issubclass(t.__class__, Terrain):
             self.game.theater.terrain = type(t)()  # type: ignore
 
-    def _update_theather(self) -> None:
+    def _update_theater(self) -> None:
         if not hasattr(self.game.theater, "rebel_zones"):
             self.game.theater.rebel_zones = []
+
+    def _update_campaign_name(self) -> None:
+        if not hasattr(self.game, "campaign_name"):
+            self.game.campaign_name = None

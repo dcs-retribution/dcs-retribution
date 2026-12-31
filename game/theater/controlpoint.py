@@ -40,12 +40,14 @@ from dcs.ships import (
     Stennis,
     Type_071,
     hms_invincible,
+    Essex,
 )
 from dcs.terrain.terrain import Airport, ParkingSlot
 from dcs.unitgroup import ShipGroup, StaticGroup
 from dcs.unittype import ShipType
 
 from game.ato.closestairfields import ObjectiveDistanceCache
+from game.controlpoint_influenceradius import ControlPointInfluenceRadius
 from game.ground_forces.combat_stance import CombatStance
 from game.point_with_heading import PointWithHeading
 from game.runways import RunwayAssigner, RunwayData
@@ -59,15 +61,17 @@ from game.sidc import (
     Status,
     SymbolSet,
 )
-from game.theater.presetlocation import PresetLocation
+from game.theater.presetlocation import ExactSitePreset, PresetLocation
 from game.utils import Distance, Heading, meters
-from pydcs_extensions import L02, L52, L61, Cva_31
+from pydcs_extensions import L02, L52, L61, USS_Bon_Homme_Richard
 from .base import Base
 from .frontline import FrontLine
 from .interfaces.CTLD import CTLD
 from .missiontarget import MissionTarget
+from .player import Player
 from .theatergroundobject import (
     GenericCarrierGroundObject,
+    MotorpoolGroundObject,
     TheaterGroundObject,
     VehicleGroupGroundObject,
 )
@@ -97,6 +101,60 @@ if TYPE_CHECKING:
 FREE_FRONTLINE_UNIT_SUPPLY: int = 15
 AMMO_DEPOT_FRONTLINE_UNIT_CONTRIBUTION: int = 12
 TRIGGER_RADIUS_CAPTURE = 3000
+
+
+def warn_if_motorpool_inside_capture_zone(
+    name: str, location: Point, control_point: ControlPoint
+) -> None:
+    """Log a loud error when a motorpool preset sits inside its CP's capture zone.
+
+    Motorpool vehicles render as live DCS ground units of the owning CP. While
+    any survive inside the capture radius, DCS's base-capture trigger
+    (AllOfCoalitionOutsideZone, unit_type=GROUND) counts them, so the base
+    cannot be captured by ground assault -- and the AI commander's
+    capture-blocking model ignores MotorpoolGroundObjects, so it won't clear
+    them either. Motorpools must therefore be authored outside the capture
+    perimeter. This is a campaign-authoring check only; it never relocates
+    anything.
+    """
+    distance = meters(location.distance_to_point(control_point.position))
+    if distance < meters(TRIGGER_RADIUS_CAPTURE):
+        logging.error(
+            f"Motorpool '{name}' is {distance} from control point "
+            f"'{control_point.name}', inside its approximately 2 nm "
+            f"({meters(TRIGGER_RADIUS_CAPTURE)} meter) capture zone. Its parked reserve vehicles are live ground units and "
+            "will block base capture. Relocate the motorpool's Garage_A marker "
+            "outside the capture radius."
+        )
+
+
+@dataclass(frozen=True)
+class MotorpoolCaptureViolation:
+    control_point: str
+    motorpool: str
+    distance: Distance
+
+    def __str__(self) -> str:
+        return f"{self.motorpool} ({self.distance} from {self.control_point})"
+
+
+def motorpools_inside_capture_zone(
+    control_points: Iterable[ControlPoint],
+) -> list[MotorpoolCaptureViolation]:
+    """Every motorpool TGO whose parked-vehicle position sits inside its CP's
+    capture zone. The owning CP cannot be captured by ground assault while any
+    of those live ground units survive inside the radius, so the UI warns
+    (both at new-game generation and on save load)."""
+    violations: list[MotorpoolCaptureViolation] = []
+    for cp in control_points:
+        for tgo in cp.ground_objects:
+            if isinstance(tgo, MotorpoolGroundObject):
+                distance = meters(tgo.position.distance_to_point(cp.position))
+                if distance < meters(TRIGGER_RADIUS_CAPTURE):
+                    violations.append(
+                        MotorpoolCaptureViolation(cp.name, tgo.name, distance)
+                    )
+    return violations
 
 
 class ControlPointType(Enum):
@@ -149,6 +207,9 @@ class PresetLocations:
     #: Locations of EWRs.
     ewrs: List[PresetLocation] = field(default_factory=list)
 
+    #: Air-defense sites drawn unit by unit (the FIXED name prefix), kept as drawn.
+    exact_air_defenses: List[ExactSitePreset] = field(default_factory=list)
+
     #: Locations of map scenery to create zones for.
     scenery: List[SceneryGroup] = field(default_factory=list)
 
@@ -158,6 +219,9 @@ class PresetLocations:
     #: Locations of ammo depots for controlling number of units on the front line at a
     #: control point.
     ammunition_depots: List[PresetLocation] = field(default_factory=list)
+
+    #: Locations of per-campaign motorpool reserve-vehicle parks.
+    motorpools: List[PresetLocation] = field(default_factory=list)
 
     #: Locations of stationary armor groups.
     armor_groups: List[PresetLocation] = field(default_factory=list)
@@ -245,6 +309,22 @@ class GroundUnitAllocations:
     @cached_property
     def total_transferring(self) -> int:
         return sum(self.transferring.values())
+
+
+@dataclass(frozen=True)
+class GroundInventoryBuckets:
+    """Motorpool inventory at a control point, split by where the units are.
+
+    ``expected_inventory`` is the local base inventory plus purchase orders that
+    will be commissioned here. ``inbound_units`` is inbound transfers plus
+    purchase orders that will be sourced from another control point.
+    ``in_transit_units`` is the owning coalition's transfers staged here and
+    bound elsewhere.
+    """
+
+    expected_inventory: dict[GroundUnitType, int]
+    inbound_units: dict[GroundUnitType, int]
+    in_transit_units: dict[GroundUnitType, int]
 
 
 @dataclass
@@ -375,15 +455,17 @@ class ControlPoint(MissionTarget, SidcDescribable, ABC):
         position: Point,
         at: StartingPosition,
         theater: ConflictTheater,
-        starts_blue: bool,
+        starting_coalition: Player,
         cptype: ControlPointType = ControlPointType.AIRBASE,
+        is_invisible: bool = False,
     ) -> None:
         super().__init__(name, position)
         self.id = uuid.uuid4()
         self.full_name = name
         self.at = at
         self.theater = theater
-        self.starts_blue = starts_blue
+        self.is_invisible = is_invisible
+        self.starting_coalition = starting_coalition
         self.connected_objectives: List[TheaterGroundObject] = []
         self.preset_locations = PresetLocations()
         self.helipads: List[PointWithHeading] = []
@@ -414,6 +496,8 @@ class ControlPoint(MissionTarget, SidcDescribable, ABC):
         # Initialized late because ControlPoints are constructed before the game is.
         self._front_line_db: Database[FrontLine] | None = None
 
+        self.influence_radius: ControlPointInfluenceRadius | None = None
+
     def __repr__(self) -> str:
         return f"<{self.__class__}: {self.name}>"
 
@@ -429,7 +513,7 @@ class ControlPoint(MissionTarget, SidcDescribable, ABC):
 
     def finish_init(self, game: Game) -> None:
         assert self._coalition is None
-        self._coalition = game.coalition_for(self.starts_blue)
+        self._coalition = game.coalition_for(self.starting_coalition)
         assert self._front_line_db is None
         self._front_line_db = game.db.front_lines
 
@@ -438,7 +522,8 @@ class ControlPoint(MissionTarget, SidcDescribable, ABC):
         # the entire game state when it comes up.
         from game.sim import GameUpdateEvents
 
-        self._create_missing_front_lines(laser_code_registry, GameUpdateEvents())
+        if self.captured != Player.NEUTRAL:
+            self._create_missing_front_lines(laser_code_registry, GameUpdateEvents())
 
     @property
     def front_line_db(self) -> Database[FrontLine]:
@@ -449,9 +534,11 @@ class ControlPoint(MissionTarget, SidcDescribable, ABC):
         self, laser_code_registry: LaserCodeRegistry, events: GameUpdateEvents
     ) -> None:
         for connection in self.convoy_routes.keys():
-            if not connection.front_line_active_with(
-                self
-            ) and not connection.is_friendly_to(self):
+            if (
+                not connection.front_line_active_with(self)
+                and not connection.is_friendly_to(self)
+                and connection.captured != Player.NEUTRAL
+            ):
                 self._create_front_line_with(laser_code_registry, connection, events)
 
     def _create_front_line_with(
@@ -485,6 +572,8 @@ class ControlPoint(MissionTarget, SidcDescribable, ABC):
 
     @property
     def has_frontline(self) -> bool:
+        if self.captured.is_neutral:
+            return False
         return bool(self.front_lines)
 
     def front_line_active_with(self, other: ControlPoint) -> bool:
@@ -494,14 +583,17 @@ class ControlPoint(MissionTarget, SidcDescribable, ABC):
         return self.front_lines[other]
 
     @property
-    def captured(self) -> bool:
+    def captured(self) -> Player:
         return self.coalition.player
 
     @property
     def standard_identity(self) -> StandardIdentity:
-        return (
-            StandardIdentity.FRIEND if self.captured else StandardIdentity.HOSTILE_FAKER
-        )
+        if self.captured.is_neutral:
+            return StandardIdentity.UNKNOWN
+        elif self.captured.is_blue:
+            return StandardIdentity.FRIEND
+        else:
+            return StandardIdentity.HOSTILE_FAKER
 
     @property
     def sidc_status(self) -> Status:
@@ -813,7 +905,7 @@ class ControlPoint(MissionTarget, SidcDescribable, ABC):
                 found.append(g)
         return found
 
-    def is_friendly(self, to_player: bool) -> bool:
+    def is_friendly(self, to_player: Player) -> bool:
         return self.captured == to_player
 
     def is_friendly_to(self, control_point: ControlPoint) -> bool:
@@ -822,7 +914,9 @@ class ControlPoint(MissionTarget, SidcDescribable, ABC):
     def capture_equipment(self, game: Game) -> None:
         total = self.base.total_armor_value
         self.base.armor.clear()
-        game.adjust_budget(total, player=not self.captured)
+        game.adjust_budget(
+            total, player=Player.BLUE if self.captured.is_red else Player.RED
+        )
         game.message(
             f"{self.name} is not connected to any friendly points. Ground "
             f"vehicles have been captured and sold for ${total}M."
@@ -851,7 +945,9 @@ class ControlPoint(MissionTarget, SidcDescribable, ABC):
 
     def capture_aircraft(self, game: Game, airframe: AircraftType, count: int) -> None:
         value = airframe.price * count
-        game.adjust_budget(value, player=not self.captured)
+        game.adjust_budget(
+            value, player=Player.BLUE if self.captured.is_red else Player.RED
+        )
         game.message(
             f"No valid retreat destination in range of {self.name} for {airframe} "
             f"{count} aircraft have been captured and sold for ${value}M."
@@ -954,7 +1050,7 @@ class ControlPoint(MissionTarget, SidcDescribable, ABC):
         pass
 
     # TODO: Should be Airbase specific.
-    def capture(self, game: Game, events: GameUpdateEvents, for_player: bool) -> None:
+    def capture(self, game: Game, events: GameUpdateEvents, for_player: Player) -> None:
         new_coalition = game.coalition_for(for_player)
         self.ground_unit_orders.refund_all(self.coalition)
         self.retreat_ground_units(game)
@@ -1031,12 +1127,12 @@ class ControlPoint(MissionTarget, SidcDescribable, ABC):
             return
         self.runway_status.begin_repair()
 
-    def process_turn(self, game: Game) -> None:
+    def process_turn(self, game: Game, events: GameUpdateEvents) -> None:
         # We're running at the end of the turn, so the time right now is irrelevant, and
         # we don't know what time the next turn will start yet. It doesn't actually
         # matter though, because the first thing the start of turn action will do is
         # clear the ATO and replan the airlifts with the correct time.
-        self.ground_unit_orders.process(game, game.conditions.start_time)
+        self.ground_unit_orders.process(game, game.conditions.start_time, events)
 
         self.release_parking_slots()
 
@@ -1114,11 +1210,69 @@ class ControlPoint(MissionTarget, SidcDescribable, ABC):
         )
 
     @property
+    def detailed_ground_inventory_visible(self) -> bool:
+        """True when the player may inspect detailed motorpool buckets here.
+
+        Enemy purchase orders, transfers and reserves are hidden unless the
+        enemy buy/sell cheat allows viewing them. Rendered units at the
+        motorpool stay visible either way because they are physical vehicles
+        on the map.
+        """
+        if self.captured.is_blue:
+            return True
+        return bool(
+            getattr(self.coalition.game.settings, "enable_enemy_buy_sell", False)
+        )
+
+    def ground_inventory_buckets(self) -> GroundInventoryBuckets:
+        """Classifies ground units at this control point by their actual source.
+
+        Only reads the owning coalition's transfers, so another side's staged or
+        inbound transfers are never disclosed, including after a capture changes
+        the owning coalition.
+        """
+        local_orders: dict[GroundUnitType, int] = defaultdict(int)
+        inbound_orders: dict[GroundUnitType, int] = defaultdict(int)
+        game = self.coalition.game
+        for unit_type, count in self.ground_unit_orders.units.items():
+            if not isinstance(unit_type, GroundUnitType) or not count:
+                continue
+            # Mirrors GroundUnitOrders.find_ground_unit_source, which runs after
+            # the turn counter increments: its `game.turn == 1` case is the end
+            # of turn 0, which can_recruit_ground_units already covers.
+            if self.can_recruit_ground_units(game):
+                local_orders[unit_type] += count
+            else:
+                inbound_orders[unit_type] += count
+
+        expected: dict[GroundUnitType, int] = defaultdict(int)
+        for unit_type in set(self.base.armor) | set(local_orders):
+            expected[unit_type] = (
+                self.base.total_units_of_type(unit_type) + local_orders[unit_type]
+            )
+
+        inbound: dict[GroundUnitType, int] = defaultdict(int)
+        outbound: dict[GroundUnitType, int] = defaultdict(int)
+        for transfer in self.coalition.transfers:
+            if transfer.destination == self:
+                for unit_type, count in transfer.units.items():
+                    inbound[unit_type] += count
+            elif transfer.position == self:
+                for unit_type, count in transfer.units.items():
+                    outbound[unit_type] += count
+        for unit_type, count in inbound_orders.items():
+            inbound[unit_type] += count
+
+        return GroundInventoryBuckets(expected, inbound, outbound)
+
+    @property
     def income_per_turn(self) -> int:
         return 0
 
     @property
     def has_active_frontline(self) -> bool:
+        if self.captured.is_neutral:
+            return False
         return any(not c.is_friendly(self.captured) for c in self.connected_points)
 
     def front_is_active(self, other: ControlPoint) -> bool:
@@ -1205,20 +1359,22 @@ class Airfield(ControlPoint, CTLD):
         self,
         airport: Airport,
         theater: ConflictTheater,
-        starts_blue: bool,
+        starting_coalition: Player,
         ctld_zones: Optional[List[Tuple[Point, float]]] = None,
+        influence_zone: Optional[List[Tuple[Point, float]]] = None,
     ) -> None:
         super().__init__(
             airport.name,
             airport.position,
             airport,
             theater,
-            starts_blue,
+            starting_coalition,
             cptype=ControlPointType.AIRBASE,
         )
         self.airport = airport
         self._runway_status = RunwayStatus()
         self.ctld_zones = ctld_zones
+        self.influence_zone = influence_zone
 
     @property
     def dcs_airport(self) -> Airport:
@@ -1244,7 +1400,7 @@ class Airfield(ControlPoint, CTLD):
             return True
         return self.runway_is_operational()
 
-    def mission_types(self, for_player: bool) -> Iterator[FlightType]:
+    def mission_types(self, for_player: Player) -> Iterator[FlightType]:
         from game.ato import FlightType
 
         if not self.is_friendly(for_player):
@@ -1315,6 +1471,10 @@ class Airfield(ControlPoint, CTLD):
         conditions: Conditions,
         dynamic_runways: Dict[str, RunwayData],
     ) -> RunwayData:
+        # Check for a dynamic runway override first (e.g. portable TACAN).
+        if self.full_name in dynamic_runways:
+            return dynamic_runways[self.full_name]
+
         if not self.airport.runways:
             # Some airfields are heliports and don't have any runways. This isn't really
             # the best fix, since we should still try to generate partial data for TACAN
@@ -1365,7 +1525,7 @@ class NavalControlPoint(
     def is_fleet(self) -> bool:
         return True
 
-    def mission_types(self, for_player: bool) -> Iterator[FlightType]:
+    def mission_types(self, for_player: Player) -> Iterator[FlightType]:
         from game.ato import FlightType
 
         if self.is_friendly(for_player):
@@ -1382,7 +1542,7 @@ class NavalControlPoint(
         else:
             yield from [
                 FlightType.ANTISHIP,
-                FlightType.SEAD_ESCORT,
+                FlightType.SEAD,
             ]
         yield from super().mission_types(for_player)
         if self.is_friendly(for_player):
@@ -1421,11 +1581,12 @@ class NavalControlPoint(
                     L52,
                     L61,
                     CV_1143_5,
-                    Cva_31,  # Vietnam War Vessels Mod
+                    USS_Bon_Homme_Richard,  # Vietnam War Vessels Mod
                     CVN_71,
                     CVN_72,
                     CVN_73,
                     CVN_75,
+                    Essex,
                 ]:
                     return True
         return False
@@ -1473,7 +1634,7 @@ class NavalControlPoint(
 
 class Carrier(NavalControlPoint):
     def __init__(
-        self, name: str, at: Point, theater: ConflictTheater, starts_blue: bool
+        self, name: str, at: Point, theater: ConflictTheater, starts_blue: Player
     ):
         super().__init__(
             name,
@@ -1488,7 +1649,7 @@ class Carrier(NavalControlPoint):
     def symbol_set_and_entity(self) -> tuple[SymbolSet, Entity]:
         return SymbolSet.SEA_SURFACE, SeaSurfaceEntity.CARRIER
 
-    def capture(self, game: Game, events: GameUpdateEvents, for_player: bool) -> None:
+    def capture(self, game: Game, events: GameUpdateEvents, for_player: Player) -> None:
         raise RuntimeError("Carriers cannot be captured")
 
     @property
@@ -1506,9 +1667,14 @@ class Carrier(NavalControlPoint):
         return "cv"
 
 
+class EssexCarrier(Carrier):
+    def can_operate(self, aircraft: AircraftType) -> bool:
+        return aircraft.lha_capable
+
+
 class Lha(NavalControlPoint):
     def __init__(
-        self, name: str, at: Point, theater: ConflictTheater, starts_blue: bool
+        self, name: str, at: Point, theater: ConflictTheater, starts_blue: Player
     ):
         super().__init__(
             name, at, at, theater, starts_blue, cptype=ControlPointType.LHA_GROUP
@@ -1518,7 +1684,7 @@ class Lha(NavalControlPoint):
     def symbol_set_and_entity(self) -> tuple[SymbolSet, Entity]:
         return SymbolSet.SEA_SURFACE, SeaSurfaceEntity.AMPHIBIOUS_ASSAULT_SHIP_GENERAL
 
-    def capture(self, game: Game, events: GameUpdateEvents, for_player: bool) -> None:
+    def capture(self, game: Game, events: GameUpdateEvents, for_player: Player) -> None:
         raise RuntimeError("LHAs cannot be captured")
 
     @property
@@ -1541,7 +1707,7 @@ class OffMapSpawn(ControlPoint):
         return True
 
     def __init__(
-        self, name: str, position: Point, theater: ConflictTheater, starts_blue: bool
+        self, name: str, position: Point, theater: ConflictTheater, starts_blue: Player
     ):
         super().__init__(
             name,
@@ -1556,10 +1722,10 @@ class OffMapSpawn(ControlPoint):
     def symbol_set_and_entity(self) -> tuple[SymbolSet, Entity]:
         return SymbolSet.LAND_INSTALLATIONS, LandInstallationEntity.AIPORT_AIR_BASE
 
-    def capture(self, game: Game, events: GameUpdateEvents, for_player: bool) -> None:
+    def capture(self, game: Game, events: GameUpdateEvents, for_player: Player) -> None:
         raise RuntimeError("Off map control points cannot be captured")
 
-    def mission_types(self, for_player: bool) -> Iterator[FlightType]:
+    def mission_types(self, for_player: Player) -> Iterator[FlightType]:
         yield from []
 
     def total_aircraft_parking(self, parking_type: ParkingType) -> int:
@@ -1616,14 +1782,18 @@ class Fob(ControlPoint, RadioFrequencyContainer, CTLD):
         name: str,
         at: Point,
         theater: ConflictTheater,
-        starts_blue: bool,
+        starts_blue: Player,
         ctld_zones: Optional[List[Tuple[Point, float]]] = None,
+        is_invisible: bool = False,
+        influence_zone: Optional[List[Tuple[Point, float]]] = None,
     ) -> None:
         super().__init__(
             name, at, at, theater, starts_blue, cptype=ControlPointType.FOB
         )
         self.name = name
         self.ctld_zones = ctld_zones
+        self.is_invisible = is_invisible
+        self.influence_zone = influence_zone
 
     @property
     def symbol_set_and_entity(self) -> tuple[SymbolSet, Entity]:
@@ -1649,7 +1819,7 @@ class Fob(ControlPoint, RadioFrequencyContainer, CTLD):
     def runway_status(self) -> RunwayStatus:
         return RunwayStatus()
 
-    def mission_types(self, for_player: bool) -> Iterator[FlightType]:
+    def mission_types(self, for_player: Player) -> Iterator[FlightType]:
         from game.ato import FlightType
 
         if not self.is_friendly(for_player):

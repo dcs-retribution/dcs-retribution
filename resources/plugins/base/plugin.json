@@ -15,6 +15,18 @@
         {
             "file": "dcs_retribution.lua",
             "mnemonic": "retribution"
+        },
+        {
+            "file": "moose.lua",
+            "mnemonic": "moose"
+        },
+        {
+            "file": "water_relocate.lua",
+            "mnemonic": "water_relocate"
+        },
+        {
+            "file": "land_relocate.lua",
+            "mnemonic": "land_relocate"
         }
     ],
     "configurationWorkOrders": []

@@ -38,8 +38,10 @@ from dcs.task import (
     ControlledTask,
     Hold,
     EPLRS,
+    EWR,
     FireAtPoint,
     OptAlarmState,
+    OptROE,
 )
 from dcs.terrain import Airport
 from dcs.translation import String
@@ -53,7 +55,7 @@ from dcs.triggers import (
 from dcs.unit import Unit, InvisibleFARP, BaseFARP, SingleHeliPad, FARP
 from dcs.unitgroup import MovingGroup, ShipGroup, StaticGroup, VehicleGroup
 from dcs.unittype import ShipType, VehicleType
-from dcs.vehicles import vehicle_map, Unarmed
+from dcs.vehicles import vehicle_map, Unarmed, Fortification as VehicleFortification
 
 from game.missiongenerator.groundforcepainter import (
     NavalForcePainter,
@@ -63,10 +65,17 @@ from game.missiongenerator.missiondata import CarrierInfo, MissionData
 from game.point_with_heading import PointWithHeading
 from game.radio.RadioFrequencyContainer import RadioFrequencyContainer
 from game.radio.radios import RadioFrequency, RadioRegistry
-from game.radio.tacan import TacanBand, TacanChannel, TacanRegistry, TacanUsage
-from game.runways import RunwayData
+from game.radio.tacan import (
+    OutOfTacanChannelsError,
+    TacanBand,
+    TacanChannel,
+    TacanRegistry,
+    TacanUsage,
+)
+from game.runways import RunwayAssigner, RunwayData
 from game.theater import (
     ControlPoint,
+    Player,
     TheaterGroundObject,
     TheaterUnit,
     NavalControlPoint,
@@ -74,9 +83,12 @@ from game.theater import (
 )
 from game.theater.theatergroundobject import (
     CarrierGroundObject,
+    EwrGroundObject,
     GenericCarrierGroundObject,
     LhaGroundObject,
     MissileSiteGroundObject,
+    ShipGroundObject,
+    MotorpoolGroundObject,
 )
 from game.theater.theatergroup import SceneryUnit, IadsGroundGroup
 from game.unitmap import UnitMap
@@ -87,6 +99,9 @@ if TYPE_CHECKING:
 
 FARP_FRONTLINE_DISTANCE = 10000
 AA_CP_MIN_DISTANCE = 40000
+
+# Offset (meters) from airport position to place the portable TACAN beacon
+_PORTABLE_TACAN_OFFSET_M = 50
 
 
 def farp_truck_types_for_country(
@@ -303,7 +318,14 @@ class GroundObjectGenerator:
             if vehicle_units:
                 self.create_vehicle_group(group.group_name, vehicle_units)
             if ship_units:
-                self.create_ship_group(group.group_name, ship_units)
+                ship_group = self.create_ship_group(group.group_name, ship_units)
+                if (
+                    isinstance(self.ground_object, ShipGroundObject)
+                    and self.ground_object.target_position is not None
+                ):
+                    self.sail_to_destination(
+                        self.ground_object.target_position, ship_group
+                    )
 
     def create_vehicle_group(
         self, group_name: str, units: list[TheaterUnit]
@@ -322,6 +344,7 @@ class GroundObjectGenerator:
                 )
                 vehicle_group.units[0].player_can_drive = True
                 self.enable_eplrs(vehicle_group, unit.type)
+                self.enable_ewr(vehicle_group)
                 vehicle_group.units[0].name = unit.unit_name
                 self.set_alarm_state(vehicle_group)
                 GroundForcePainter(faction, vehicle_group.units[0]).apply_livery()
@@ -359,7 +382,8 @@ class GroundObjectGenerator:
                 if frequency:
                     ship_group.set_frequency(frequency.hertz)
                 ship_group.units[0].name = unit.unit_name
-                self.set_alarm_state(ship_group)
+                self.set_alarm_state(ship_group, force_red=True)
+                self.set_ship_engagement(ship_group)
                 NavalForcePainter(faction, ship_group.units[0]).apply_livery()
             else:
                 ship_unit = self.m.ship(unit.unit_name, unit.type)
@@ -375,6 +399,19 @@ class GroundObjectGenerator:
         ship_group.hidden_on_mfd = self.ground_object.hide_on_mfd
         return ship_group
 
+    def sail_to_destination(self, destination: Point, group: ShipGroup) -> Heading:
+        """Add an in-mission waypoint sailing the ship toward its campaign
+        destination at a nominal cruise speed. Cosmetic only — the authoritative
+        position update is the end-of-turn snap. The destination is validated as
+        open water with no land crossing at queue time, so the path is clear."""
+        start = group.points[0].position
+        heading = Heading.from_degrees(start.heading_between_point(destination))
+        speed = knots(25)  # nominal cruise, mirrors the carrier baseline
+        group.points[0].speed = speed.meters_per_second
+        group.add_waypoint(destination, speed.kph)
+        self.ground_object.rotate(heading)
+        return heading
+
     def create_static_group(self, unit: TheaterUnit) -> None:
         static_group = self.m.static_group(
             country=self.country,
@@ -386,16 +423,44 @@ class GroundObjectGenerator:
         )
         self._register_theater_unit(unit, static_group.units[0])
 
-    @staticmethod
-    def enable_eplrs(group: VehicleGroup, unit_type: Type[VehicleType]) -> None:
-        if unit_type.eplrs:
+    def enable_eplrs(self, group: VehicleGroup, unit_type: Type[VehicleType]) -> None:
+        eplrs_enabled = self.game.settings.eplrs_enabled
+        if eplrs_enabled and unit_type.eplrs:
             group.points[0].tasks.append(EPLRS(group.id))
 
-    def set_alarm_state(self, group: MovingGroup[Any]) -> None:
-        if self.game.settings.perf_red_alert_state:
+    def enable_ewr(self, group: VehicleGroup) -> None:
+        # EWR radars need the DCS "EWR" enroute task to actively scan and report
+        # contacts to their coalition. Without it they sit inert. Applied only to
+        # dedicated EWR sites (not SAM-as-EWR groups, which Skynet controls by group
+        # name), so it complements the Skynet IADS plugin rather than fighting it:
+        # Skynet reads EWR detections by unit name and does not manage the task list.
+        # (The matching RED alarm state is forced in set_alarm_state.)
+        if isinstance(self.ground_object, EwrGroundObject):
+            group.points[0].tasks.append(EWR())
+
+    def set_alarm_state(self, group: MovingGroup[Any], force_red: bool = False) -> None:
+        # Ships pass force_red so they always defend; the perf toggle only exists
+        # to let ground SAMs start "dark" for Skynet IADS, not to disarm fleets.
+        # EWR sites must likewise never start dark: a GREEN alarm state leaves the
+        # radar passive (no emission), which would defeat the EWR() enroute task, so
+        # they always come up RED regardless of the perf toggle. Skynet drives EWRs
+        # live anyway, so this stays consistent with IADS control.
+        ewr = isinstance(self.ground_object, EwrGroundObject)
+        if force_red or ewr or self.game.settings.perf_red_alert_state:
             group.points[0].tasks.append(OptAlarmState(2))
         else:
             group.points[0].tasks.append(OptAlarmState(1))
+
+    def set_ship_engagement(self, group: ShipGroup) -> None:
+        # Make fleets fight rather than sit passive. Ship weapons engagement in DCS is
+        # OPTION-driven, not task-driven: weapon-free ROE plus the RED alarm state set in
+        # set_alarm_state make a ship fire autonomously on any target that enters weapon
+        # range — SAMs on aircraft, anti-ship missiles/guns/torpedoes on enemy ships.
+        # Do NOT add an EngageTargets task here: it is an air-only enroute task, invalid
+        # for a ship controller (DCS me_action_db offers ships only NoTask), and feeding
+        # it to the naval AI crashed DCS (ACCESS_VIOLATION in AI::ControllerStack::start).
+        # Upstream ships likewise engage on ROE/alarm alone.
+        group.points[0].tasks.append(OptROE(OptROE.Values.WeaponFree))
 
     def _register_theater_unit(
         self,
@@ -408,7 +473,7 @@ class GroundObjectGenerator:
         # Align the trigger zones to the faction color on the DCS briefing/F10 map.
         color = (
             {1: 0.2, 2: 0.7, 3: 1, 4: 0.15}
-            if scenery.ground_object.is_friendly(to_player=True)
+            if scenery.ground_object.is_friendly(to_player=Player.BLUE)
             else {1: 1, 2: 0.2, 3: 0.2, 4: 0.15}
         )
 
@@ -457,7 +522,9 @@ class GroundObjectGenerator:
         # map objects and add them to the state.json with a DoScript
         t = TriggerOnce(Event.NoEvent, f"MapObjectIsDead Trigger {trigger_zone.id}")
         t.add_condition(MapObjectIsDead(trigger_zone.id))
-        script_string = String(f'dead_events[#dead_events + 1] = "{trigger_zone.name}"')
+        script_string = String(
+            f'dead_events[#dead_events + 1] = "{trigger_zone.name}"\ndirty_state = true'
+        )
         t.actions.append(DoScript(script_string))
         self.m.triggerrules.triggers.append(t)
 
@@ -809,9 +876,12 @@ class HelipadGenerator:
         # capture triggers
         pad: BaseFARP
         neutral_country = self.m.country(self.game.neutral_country.name)
-        country = self.m.country(
-            self.game.coalition_for(self.cp.captured).faction.country.name
-        )
+        if self.cp.captured is Player.NEUTRAL:
+            country = neutral_country
+        else:
+            country = self.m.country(
+                self.game.coalition_for(self.cp.captured).faction.country.name
+            )
 
         name = f"{self.cp.name} {helipad_type} {i}"
         logging.info("Generating helipad static : " + name)
@@ -862,7 +932,7 @@ class HelipadGenerator:
 
         if self.game.position_culled(helipad):
             cull_farp_statics = True
-            if self.cp.coalition.player:
+            if self.cp.coalition.player.is_blue:
                 for package in self.cp.coalition.ato.packages:
                     for flight in package.flights:
                         if flight.squadron.location == self.cp:
@@ -878,7 +948,12 @@ class HelipadGenerator:
             pad.position,
             self.m.terrain,
         ).dict()
-        warehouse["coalition"] = "blue" if self.cp.coalition.player else "red"
+        if self.cp.coalition.player.is_neutral:
+            warehouse["coalition"] = "neutral"
+        elif self.cp.coalition.player.is_blue:
+            warehouse["coalition"] = "blue"
+        else:
+            warehouse["coalition"] = "red"
         # configure dynamic spawn + hot start of DS, plus dynamic cargo?
         self.m.warehouses.warehouses[pad.id] = warehouse
 
@@ -989,7 +1064,7 @@ class GroundSpawnRoadbaseGenerator:
             cull_farp_statics = True
         elif self.game.position_culled(ground_spawn[0]):
             cull_farp_statics = True
-            if self.cp.coalition.player:
+            if self.cp.coalition.player.is_blue:
                 for package in self.cp.coalition.ato.packages:
                     for flight in package.flights:
                         if flight.squadron.location == self.cp:
@@ -1005,7 +1080,12 @@ class GroundSpawnRoadbaseGenerator:
             pad.position,
             self.m.terrain,
         ).dict()
-        warehouse["coalition"] = "blue" if self.cp.coalition.player else "red"
+        if self.cp.coalition.player.is_neutral:
+            warehouse["coalition"] = "neutral"
+        elif self.cp.coalition.player.is_blue:
+            warehouse["coalition"] = "blue"
+        else:
+            warehouse["coalition"] = "red"
         # configure dynamic spawn + hot start of DS, plus dynamic cargo?
         self.m.warehouses.warehouses[pad.id] = warehouse
 
@@ -1131,7 +1211,12 @@ class GroundSpawnLargeGenerator:
             pad.position,
             self.m.terrain,
         ).dict()
-        warehouse["coalition"] = "blue" if self.cp.coalition.player else "red"
+        if self.cp.coalition.player.is_neutral:
+            warehouse["coalition"] = "neutral"
+        elif self.cp.coalition.player.is_blue:
+            warehouse["coalition"] = "blue"
+        else:
+            warehouse["coalition"] = "red"
         # configure dynamic spawn + hot start of DS, plus dynamic cargo?
         self.m.warehouses.warehouses[pad.id] = warehouse
 
@@ -1258,7 +1343,7 @@ class GroundSpawnGenerator:
             cull_farp_statics = True
         elif self.game.position_culled(vtol_pad[0]):
             cull_farp_statics = True
-            if self.cp.coalition.player:
+            if self.cp.coalition.player.is_blue:
                 for package in self.cp.coalition.ato.packages:
                     for flight in package.flights:
                         if flight.squadron.location == self.cp:
@@ -1275,7 +1360,12 @@ class GroundSpawnGenerator:
                 pad.position,
                 self.m.terrain,
             ).dict()
-            warehouse["coalition"] = "blue" if self.cp.coalition.player else "red"
+            if self.cp.coalition.player.is_neutral:
+                warehouse["coalition"] = "neutral"
+            elif self.cp.coalition.player.is_blue:
+                warehouse["coalition"] = "blue"
+            else:
+                warehouse["coalition"] = "red"
             # configure dynamic spawn + hot start of DS, plus dynamic cargo?
             self.m.warehouses.warehouses[pad.id] = warehouse
 
@@ -1343,6 +1433,120 @@ class GroundSpawnGenerator:
             self.ground_spawns = []
 
 
+class PortableTacanGenerator:
+    """Places a portable TACAN beacon at an airfield that lacks a built-in one."""
+
+    def __init__(
+        self,
+        mission: Mission,
+        game: Game,
+        airfield: Airfield,
+        country: Country,
+        tacan_registry: TacanRegistry,
+        runways: Dict[str, RunwayData],
+        used_callsigns: set[str],
+    ) -> None:
+        self.mission = mission
+        self.game = game
+        self.airfield = airfield
+        self.country = country
+        self.tacan_registry = tacan_registry
+        self.runways = runways
+        self.used_callsigns = used_callsigns
+
+    def generate(self) -> None:
+        """Place a portable TACAN at this airfield if it has no built-in one."""
+        airport = self.airfield.airport
+        if not airport.runways:
+            return
+
+        # Check whether any runway of this airport already has a TACAN beacon
+        # from the terrain data.
+        assigner = RunwayAssigner(self.game.conditions)
+        runway_data = assigner.get_preferred_runway(self.game.theater, airport)
+        if runway_data.tacan is not None:
+            return
+
+        # Allocate a TACAN channel from the X band.
+        try:
+            tacan = self.tacan_registry.alloc_for_band(
+                TacanBand.X, TacanUsage.TransmitReceive
+            )
+        except OutOfTacanChannelsError:
+            logging.warning(
+                "No TACAN channels available for portable beacon at %s",
+                self.airfield.name,
+            )
+            return
+
+        callsign = self._derive_callsign(self.airfield.name)
+
+        # Place the portable TACAN beacon near the airport reference point.
+        position = airport.position.point_from_heading(
+            runway_data.runway_heading.degrees + 90, _PORTABLE_TACAN_OFFSET_M
+        )
+        group = self.mission.vehicle_group(
+            country=self.country,
+            name=f"{self.airfield.name} TACAN",
+            _type=VehicleFortification.TACAN_beacon,
+            position=position,
+            group_size=1,
+            heading=runway_data.runway_heading.degrees,
+            move_formation=PointAction.OffRoad,
+        )
+
+        # Activate the TACAN beacon on the unit.
+        group.points[0].tasks.append(
+            ActivateBeaconCommand(
+                channel=tacan.number,
+                modechannel=tacan.band.value,
+                callsign=callsign,
+                unit_id=group.units[0].id,
+                aa=False,
+            )
+        )
+
+        # Store enhanced RunwayData so kneeboard / Lua exports pick it up.
+        self.runways[self.airfield.full_name] = RunwayData(
+            airfield_name=runway_data.airfield_name,
+            runway_heading=runway_data.runway_heading,
+            runway_name=runway_data.runway_name,
+            atc=runway_data.atc,
+            tacan=tacan,
+            tacan_callsign=callsign,
+            ils=runway_data.ils,
+            icls=runway_data.icls,
+        )
+
+        logging.info(
+            "Placed portable TACAN %s (%s) at %s",
+            tacan,
+            callsign,
+            self.airfield.name,
+        )
+
+    def _derive_callsign(self, name: str) -> str:
+        """Derive a unique 3-letter TACAN callsign from an airfield name."""
+        alpha = "".join(c for c in name.upper() if c.isalpha())
+        base = alpha[:3] if len(alpha) >= 3 else alpha.ljust(3, "X")
+        callsign = base
+        suffix = 0
+        max_variants = 26 * 26  # two-letter space for last two characters
+        while callsign in self.used_callsigns:
+            suffix += 1
+            if suffix > max_variants:
+                raise RuntimeError(
+                    f"Exhausted TACAN callsign variants for base '{base}'"
+                )
+            # Vary the last two characters deterministically over AA..ZZ
+            first_offset, second_offset = divmod(suffix - 1, 26)
+            callsign = (
+                base[0] + chr(ord("A") + first_offset) + chr(ord("A") + second_offset)
+            )
+        self.used_callsigns.add(callsign)
+        return callsign
+
+
 class TgoGenerator:
     """Creates DCS groups and statics for the theater during mission generation.
 
@@ -1379,10 +1583,19 @@ class TgoGenerator:
             defaultdict(list)
         )
         self.mission_data = mission_data
+        self._portable_tacan_callsigns: set[str] = set()
 
     def generate(self) -> None:
+        # Function-local import breaks the motorpoolgenerator <-> tgogenerator
+        # import cycle; hoisted here so it resolves once per call, not per TGO.
+        from game.missiongenerator.motorpoolgenerator import MotorpoolGenerator
+
         for cp in self.game.theater.controlpoints:
-            country = self.m.country(cp.coalition.faction.country.name)
+            # Use neutral country for neutral control points
+            if cp.captured is Player.NEUTRAL:
+                country = self.m.country(self.game.neutral_country.name)
+            else:
+                country = self.m.country(cp.coalition.faction.country.name)
 
             # Generate helipads
             helipad_gen = HelipadGenerator(
@@ -1455,9 +1668,32 @@ class TgoGenerator:
                     generator = MissileSiteGenerator(
                         ground_object, country, self.game, self.m, self.unit_map
                     )
+                elif isinstance(ground_object, MotorpoolGroundObject):
+                    generator = MotorpoolGenerator(
+                        ground_object, country, self.game, self.m, self.unit_map
+                    )
                 else:
                     generator = GroundObjectGenerator(
                         ground_object, country, self.game, self.m, self.unit_map
                     )
                 generator.generate()
+
+            # Place portable TACAN beacons at blue airfields without built-in
+            # TACAN, if the setting is enabled.
+            if (
+                self.game.settings.generate_portable_tacans
+                and isinstance(cp, Airfield)
+                and cp.captured.is_blue
+            ):
+                portable_tacan_gen = PortableTacanGenerator(
+                    self.m,
+                    self.game,
+                    cp,
+                    country,
+                    self.tacan_registry,
+                    self.runways,
+                    self._portable_tacan_callsigns,
+                )
+                portable_tacan_gen.generate()
+
         self.mission_data.runways = list(self.runways.values())

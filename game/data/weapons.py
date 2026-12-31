@@ -5,15 +5,17 @@ import inspect
 import logging
 from dataclasses import dataclass, field
 from enum import unique, Enum
-from functools import cached_property
+from functools import cached_property, lru_cache
 from pathlib import Path
-from typing import Iterator, Optional, Any, ClassVar
+from typing import Iterator, Optional, Any, ClassVar, Dict
 
 import yaml
 from dcs.flyingunit import FlyingUnit
 from dcs.weapons_data import weapon_ids
+from dcs.weapon_settings import WeaponSettings, has_settings, create_settings
 
 from game.dcs.aircrafttype import AircraftType
+from game.factions.faction import Faction
 
 PydcsWeapon = Any
 PydcsWeaponAssignment = tuple[int, PydcsWeapon]
@@ -29,6 +31,27 @@ def weapons_migrator(name: str) -> str:
     while name in migration_map:
         name = migration_map[name]
     return name
+
+
+def clsid_migrator(clsid: str) -> str:
+    migration_map = {
+        "{SUPERHORNET_PYLON_03_IB_FT_1X_FPU-8A}": "{SUPERHORNET_PYLON_03_IB_FT_1X_FPU-12A}",
+        "{SUPERHORNET_PYLON_04_IB_FT_1X_FPU-8A}": "{SUPERHORNET_PYLON_04_IB_FT_1X_FPU-12A}",
+        "{SUPERHORNET_PYLON_08_IB_FT_1X_FPU-8A}": "{SUPERHORNET_PYLON_08_IB_FT_1X_FPU-12A}",
+        "{SUPERHORNET_PYLON_09_IB_FT_1X_FPU-8A}": "{SUPERHORNET_PYLON_09_IB_FT_1X_FPU-12A}",
+        "{SUPERHORNET_PYLON_03_MB_FT_1X_FPU-8A}": "{SUPERHORNET_PYLON_03_MB_FT_1X_FPU-12A}",
+        "{SUPERHORNET_PYLON_09_MB_FT_1X_FPU-8A}": "{SUPERHORNET_PYLON_09_MB_FT_1X_FPU-12A}",
+        "{SUPERHORNET_PYLON_03_IB_FT_1X_FPU-8A_HV}": "{SUPERHORNET_PYLON_03_IB_FT_1X_FPU-12A_HV}",
+        "{SUPERHORNET_PYLON_04_IB_FT_1X_FPU-8A_HV}": "{SUPERHORNET_PYLON_04_IB_FT_1X_FPU-12A_HV}",
+        "{SUPERHORNET_PYLON_08_IB_FT_1X_FPU-8A_HV}": "{SUPERHORNET_PYLON_08_IB_FT_1X_FPU-12A_HV}",
+        "{SUPERHORNET_PYLON_09_IB_FT_1X_FPU-8A_HV}": "{SUPERHORNET_PYLON_09_IB_FT_1X_FPU-12A_HV}",
+        "{SUPERHORNET_PYLON_03_MB_FT_1X_FPU-8A_HV}": "{SUPERHORNET_PYLON_03_MB_FT_1X_FPU-12A_HV}",
+        "{SUPERHORNET_PYLON_09_MB_FT_1X_FPU-8A_HV}": "{SUPERHORNET_PYLON_09_MB_FT_1X_FPU-12A_HV}",
+        "{SUPERHORNET_PYLON_02_MB_JS_2X_BRU_AGM-154C}": "{SUPERHORNET_PYLON_02_MB_JS_2X_BRU55_AGM-154A}",
+    }
+    while clsid in migration_map:
+        clsid = migration_map[clsid]
+    return clsid
 
 
 def weapons_migrator_lib(name: str) -> str:
@@ -74,11 +97,17 @@ class Weapon:
         return self.pydcs_data["name"]
 
     def __setstate__(self, state: dict[str, Any]) -> None:
-        # Update any existing models with new data on load.
+        # Update any existing models with new data on load. A weapon that no longer
+        # exists (e.g. a mod dropped it) keeps its saved state so it stays hashable;
+        # Loadout.__setstate__ removes it from loadouts.
         updated = Weapon.with_clsid(state["clsid"])
         if updated is not None:
             state.update(updated.__dict__)
-            self.__dict__.update(state)
+        self.__dict__.update(state)
+
+    @property
+    def is_known(self) -> bool:
+        return self.clsid == "<CLEAN>" or Weapon.with_clsid(self.clsid) is not None
 
     @classmethod
     def register(cls, weapon: Weapon) -> None:
@@ -94,6 +123,7 @@ class Weapon:
     def with_clsid(cls, clsid: str) -> Optional[Weapon]:
         if not cls._loaded:
             cls._load_all()
+        clsid = clsid_migrator(clsid)
         return cls._by_clsid.get(clsid)
 
     @classmethod
@@ -101,8 +131,15 @@ class Weapon:
         WeaponGroup.load_all()
         cls._loaded = True
 
-    def available_on(self, date: datetime.date) -> bool:
+    def available_on(self, date: datetime.date, faction: Faction) -> bool:
         introduction_year = self.weapon_group.introduction_year
+        faction_introduction_year_overrides = getattr(
+            faction, "weapons_introduction_year_overrides", {}
+        )
+        if self.weapon_group.name in faction_introduction_year_overrides:
+            introduction_year = faction_introduction_year_overrides[
+                self.weapon_group.name
+            ]
         if introduction_year is None:
             return True
         return date >= datetime.date(introduction_year, 1, 1)
@@ -115,6 +152,62 @@ class Weapon:
             yield from fallback.weapons
             fallback = fallback.fallback
 
+    def has_settings(self) -> bool:
+        try:
+            return has_settings(self.pydcs_data)
+        except Exception:
+            return False
+
+    def accepts_laser_code(self) -> bool:
+        try:
+            settings = self.pydcs_data.get("settings")
+        except Exception:
+            return False
+        if not isinstance(settings, list):
+            return False
+        return any(
+            isinstance(s, dict) and s.get("id") == "laser_code" for s in settings
+        )
+
+    def create_settings(
+        self, initial_values: Optional[Dict[str, Any]] = None
+    ) -> Optional[WeaponSettings]:
+        """Create settings, optionally loading initial values."""
+        ws = create_settings(self.pydcs_data)
+        if ws and initial_values:
+            ws.from_dict(initial_values)
+        return ws
+
+    @lru_cache(maxsize=1)
+    def get_target_overrides(self, targets: tuple[Any]) -> Dict[str, Any]:
+        """
+        Get weapon settings overrides for specific targets.
+
+        Args:
+            targets: Tuple of target IDs (strings)
+
+        Returns:
+            Dictionary of setting overrides, empty dict if none apply
+
+        The target_overrides in weapon YAML is a list of override rules.
+        Each rule has unit_ids (list) and settings (dict).
+        First matching rule wins.
+        """
+        if targets and self.weapon_group.target_overrides:
+            target_overrides_list = self.weapon_group.target_overrides
+            target_ids = set(targets)
+
+            for override_rule in target_overrides_list:
+                rule_unit_ids = set(override_rule.get("unit_ids", []))
+                try:
+                    if target_ids & rule_unit_ids:
+                        return override_rule["settings"].copy()
+                except Exception as e:
+                    raise ValueError(
+                        f"Error processing target overrides for {self.name}, targets: {targets}: {e}"
+                    )
+        return {}
+
 
 @unique
 class WeaponType(Enum):
@@ -123,6 +216,7 @@ class WeaponType(Enum):
     TGP = "TGP"
     DECOY = "DECOY"
     JAMMER = "JAMMER"
+    OFFENSIVE_JAMMER = "OFFENSIVE_JAMMER"
     UNKNOWN = "unknown"
 
 
@@ -149,6 +243,9 @@ class WeaponGroup:
 
     #: The specific weapons that belong to this weapon group.
     weapons: list[Weapon] = field(init=False, default_factory=list)
+
+    #: Target-based overrides for weapon settings
+    target_overrides: list[Dict[str, Any]] = field(init=False, default_factory=list)
 
     _by_name: ClassVar[dict[str, WeaponGroup]] = {}
     _loaded: ClassVar[bool] = False
@@ -204,6 +301,10 @@ class WeaponGroup:
             if fallback_name:
                 links.append((name, fallback_name))
             group = WeaponGroup(name, weapon_type, year, fallback_name)
+
+            target_overrides = data.get("target_overrides", {})
+            object.__setattr__(group, "target_overrides", target_overrides)
+
             for clsid in data["clsids"]:
                 weapon = Weapon(clsid, group)
                 Weapon.register(weapon)
@@ -278,17 +379,29 @@ class Pylon:
         # configuration.
         return weapon in self.allowed or weapon.clsid == "<CLEAN>"
 
-    def equip(self, unit: FlyingUnit, weapon: Weapon) -> None:
+    def equip(
+        self,
+        unit: FlyingUnit,
+        weapon: Weapon,
+        settings: Optional[Dict[str, Any]] = None,
+    ) -> None:
         if not self.can_equip(weapon):
             logging.error(f"Pylon {self.number} cannot equip {weapon.name}")
-        unit.load_pylon(self.make_pydcs_assignment(weapon), self.number)
+        assignment = self.make_pydcs_assignment(weapon, settings)
+        unit.load_pylon(assignment, self.number)
 
-    def make_pydcs_assignment(self, weapon: Weapon) -> PydcsWeaponAssignment:
-        return self.number, weapon.pydcs_data
+    def make_pydcs_assignment(
+        self, weapon: Weapon, settings: Optional[Dict[str, Any]] = None
+    ) -> PydcsWeaponAssignment:
+        weapon_data = dict(weapon.pydcs_data)
+        # Add settings if provided and weapon supports them
+        if settings and weapon.has_settings():
+            weapon_data["settings"] = settings
+        return self.number, weapon_data
 
-    def available_on(self, date: datetime.date) -> Iterator[Weapon]:
+    def available_on(self, date: datetime.date, faction: Faction) -> Iterator[Weapon]:
         for weapon in self.allowed:
-            if weapon.available_on(date):
+            if weapon.available_on(date, faction):
                 yield weapon
 
     @classmethod

@@ -11,6 +11,7 @@
     "AH-64D Apache Longbow",
     "AH-64D Apache Longbow (AI)",
     "C-130",
+    "C-130J-30",
     "C-130J-30 Super Hercules",
     "F-15C Eagle",
     "F-15D Baz",
@@ -61,7 +62,7 @@
   ],
   "missiles": [],
   "air_defense_units": [
-    "SAM Hawk SR (AN/MPQ-50)",
+    "EWR AN/FPS-117 Radar",
     "M163 Vulcan Air Defense System",
     "HEMTT C-RAM Phalanx",
     "M48 Chaparral"

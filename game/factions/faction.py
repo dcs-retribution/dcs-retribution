@@ -33,7 +33,7 @@ from game.dcs.countries import country_with_name
 from game.dcs.groundunittype import GroundUnitType
 from game.dcs.shipunittype import ShipUnitType
 from game.dcs.unittype import UnitType
-from pydcs_extensions import inject_F15I, eject_F15I
+from pydcs_extensions import inject_F15I, eject_F15I, eject_F4E, inject_F4E
 from pydcs_extensions.f16i_idf.f16i_idf import inject_F16I, eject_F16I
 
 if TYPE_CHECKING:
@@ -130,6 +130,14 @@ class Faction:
     # Store mod settings so mod properties can be injected again on game load,
     # in case mods like CJS F/A-18E/F/G or IDF F-16I are selected by the player
     mod_settings: Optional[ModSettings] = field(default=None)
+    #: Overrides default weapons introduction years for faction. Maps names of
+    #: weapons groups to their introduction years.
+    weapons_introduction_year_overrides: Dict[str, int] = field(default_factory=dict)
+
+    def __setstate__(self, state: dict[str, Any]) -> None:
+        self.__dict__.update(state)
+        if not hasattr(self, "weapons_introduction_year_overrides"):
+            self.weapons_introduction_year_overrides = {}
 
     def has_access_to_dcs_type(self, unit_type: Type[DcsUnitType]) -> bool:
         # Vehicle and Ship Units
@@ -319,6 +327,10 @@ class Faction:
 
         faction.unrestricted_satnav = json.get("unrestricted_satnav", False)
 
+        faction.weapons_introduction_year_overrides = json.get(
+            "weapons_introduction_year_overrides", {}
+        )
+
         return faction
 
     def to_dict(self) -> dict[str, Any]:
@@ -386,7 +398,10 @@ class Faction:
             self.remove_aircraft("Hercules")
         if not mod_settings.oh_6:
             self.remove_aircraft("OH-6A")
-        if not mod_settings.oh_6_vietnamassetpack:
+        if (
+            not mod_settings.oh_6_vietnamassetpack
+            and not mod_settings.vietnamwarvessels
+        ):
             self.remove_vehicle("vap_mutt_gun")
             self.remove_vehicle("vap_type63_mlrs")
             self.remove_vehicle("vap_vc_bicycle_mortar")
@@ -425,6 +440,7 @@ class Faction:
             self.remove_ship("vap_us_seafloat")
         if not mod_settings.uh_60l:
             self.remove_aircraft("UH-60L")
+            self.remove_aircraft("UH-60L_DAP")
             self.remove_aircraft("KC130J")
         if not mod_settings.fa18ef_tanker:
             self.remove_aircraft("FA-18ET")
@@ -455,6 +471,11 @@ class Faction:
             eject_F16I()
         else:
             inject_F16I()
+        # F-4E expanded weapons mod
+        if not mod_settings.f4e_expanded_weapons:
+            eject_F4E()
+        else:
+            inject_F4E()
         if not mod_settings.f22_raptor:
             self.remove_aircraft("F-22A")
         if not mod_settings.f84g_thunderjet:
@@ -496,6 +517,9 @@ class Faction:
             self.remove_aircraft("Su-30MKI")
             self.remove_aircraft("Su-30MKM")
             self.remove_aircraft("Su-30SM")
+        if not mod_settings.su35s_flanker_m:
+            self.remove_aircraft("Su-35S")
+            self.remove_aircraft("Su-35S_AG")
         if not mod_settings.su57_felon:
             self.remove_aircraft("Su-57")
         if not mod_settings.ov10a_bronco:
@@ -540,8 +564,11 @@ class Faction:
             self.remove_vehicle("T64BV")
             self.remove_vehicle("T72M")
             self.remove_vehicle("KORNET")
-        # high digit sams
-        if not mod_settings.high_digit_sams:
+        # High Digit SAMs. Two separate mods that cannot be installed together (the
+        # wizard enforces that), so a site both builds provide survives while EITHER
+        # is selected, and the build-specific ones only while THAT one is.
+        any_hds = mod_settings.high_digit_sams or mod_settings.high_digit_sams_ultimate
+        if not any_hds:
             self.remove_preset("SA-10B/S-300PS")
             self.remove_preset("SA-12/S-300V")
             self.remove_preset("SA-20/S-300PMU-1")
@@ -552,9 +579,22 @@ class Faction:
             self.remove_preset("HQ-2")
             self.remove_preset("SA-2/S-75 V-759/5V23")
             self.remove_preset("SA-3/S-125 V-601P/5V27")
-            self.remove_vehicle("SAM SA-14 Strela-3 manpad")
-            self.remove_vehicle("SAM SA-24 Igla-S manpad")
-            self.remove_vehicle("Polyana-D4M1 C2 node")
+            self.remove_preset("SAMP/T")
+            # remove_vehicle matches the DCS unit id, not the display name.
+            self.remove_vehicle("SA-14 Strela-3 manpad")
+            self.remove_vehicle("SA-7 Strela-2 manpad")
+            self.remove_vehicle("SA-7b Strela-2M manpad")
+            self.remove_vehicle("polyana-d4m1 cp")
+        if not mod_settings.high_digit_sams:
+            # The Ultimate Compilation disables its SA-24 in favour of the stock Igla-S.
+            self.remove_vehicle("SA-24 Igla-S manpad")
+        if not mod_settings.high_digit_sams_ultimate:
+            # Only the Ultimate Compilation ships these.
+            self.remove_preset("SA-21/S-400")
+            self.remove_preset("SA-23B/S-300V4")
+            self.remove_preset("SA-10A/S-300PT")
+            self.remove_preset("Pantsir-SM SHORAD")
+            self.remove_preset("ZU-23 Technicals (ERO)")
         # CJS FA-18E/F/G Super Hornet Mod
         if not mod_settings.fa_18efg:
             self.remove_aircraft("FA-18E")
@@ -674,22 +714,69 @@ class Faction:
             self.remove_ship("Destroyer_carrier")
         # vietnamwarvessels
         if not mod_settings.vietnamwarvessels:
-            self.remove_ship("PBR_MKII")
-            self.remove_ship("USS Sumner")
-            self.remove_ship("cva-31")
-            self.remove_ship("USS Fletcher")
-            self.remove_ship("USS Laffey")
-            self.remove_ship("USS Maddox")
-            self.remove_ship("USS The Sullivans")
-            self.remove_ship("P4")
-            self.remove_aircraft("vwv_a1_skyraider")
-            self.remove_aircraft("vwv_ra-5")
-            self.remove_aircraft("vwv_crusader")
-            self.remove_aircraft("vwv_mig17f")
-            self.remove_aircraft("vwv_mig21mf")
-            self.remove_aircraft("vwv_o-1")
-            self.remove_aircraft("vwv_sh2f")
-            self.remove_aircraft("vwv_hh2d")
+            self.remove_ship("PBR_MKII")  # "[VWV] Patrol Boat, River MkII"
+            self.remove_ship("USS_Sumner")  # "[VWV] DD-692 USS Allen M. Sumner"
+            self.remove_ship("USS_Fletcher")  # "USS Fletcher FRAM II Destroyer"
+            self.remove_ship("USS_Laffey")  # "[VWV] DD-724 USS Laffey"
+            self.remove_ship("USS_Maddox")  # "USS Maddox (DD-731)"
+            self.remove_ship("USS_The_Sullivans")  # "USS The Sullivans (DD-537)"
+            self.remove_ship("P4")  # "P 4 Torpedo Boat"
+            self.remove_ship("ATCH")  # "[VWV] ATC(H) Tango"
+            self.remove_ship("ATCH_Heavy")  # "[VWV] ATC(H) Tango Heavy"
+            self.remove_ship("CCB")  # "[VWV] CCB Charlie"
+            self.remove_ship("USS_New_Jersey")  # "[VWV] BB-62 USS New Jersey 1968"
+            self.remove_ship("USS_Oklahoma_City")  # "[VWV] CLG-5 USS Oklahoma City"
+            self.remove_ship(
+                "USS_Bon_Homme_Richard"
+            )  # "[VWV] CVA-31 Bon Homme Richard"
+            self.remove_ship("essex_scb125")  # "[VWV] CV Essex Class SCB-125"
+            self.remove_ship(
+                "USS Enterprise 1966"
+            )  # "[VWV] CVAN-65 USS Enterprise '66"
+            self.remove_ship(
+                "USS Enterprise 1969"
+            )  # "[VWV] CVAN-65 USS Enterprise '69"
+            self.remove_ship("USS Mullany")  # "[VWV] DD-528 USS Mullany"
+            self.remove_ship(
+                "USS Forrest Sherman"
+            )  # "[VWV] DD-931 USS Forrest Sherman"
+            self.remove_ship("USS Bigelow")  # "[VWV] DD-942 USS Bigelow"
+            self.remove_ship("USS Knox")  # "[VWV] DE-1052 USS Knox"
+            self.remove_ship("USS Gray")  # "[VWV] DE-1054 USS Gray"
+            self.remove_ship("USS Kirk")  # "[VWV] DE-1087 USS Kirk"
+            self.remove_ship("[VWV] IX514 (unarmed)")  # "[VWV] IX514 (unarmed)"
+            self.remove_ship("[VWV]IX514")  # "[VWV] IX514"
+            self.remove_aircraft("vwv_a1_skyraider")  # "A-1H Skyraider"
+            self.remove_aircraft("a_37_dragonfly")  # "A-37 Dragonfly"
+            self.remove_aircraft("vwv_ad4_skyraider")  # "AD-4 Skyraider"
+            self.remove_aircraft("vwv_ra-5")  # "RA-5C Vigilante"
+            self.remove_aircraft("vwv_crusader")  # "F-8E Crusader"
+            self.remove_aircraft("vwv_crusader_np")  # "F-8E(FN) Crusader"
+            self.remove_aircraft("vwv_mig17f")  # "MiG-17F Fresco-C"
+            self.remove_aircraft("vwv_mig21mf")  # "MiG-21MF Fishbed-J"
+            self.remove_aircraft("vwv_o-1")  # "O-1E Bird Dog"
+            self.remove_aircraft("vwv_ec-121")  # "EC-121 Warning Star"
+            self.remove_aircraft("vwv_l-1049")  # "L-1049G Constellation"
+            self.remove_aircraft("vwv_rf101b")  # "RF-101B Voodoo"
+            self.remove_aircraft("sh2f")  # "SH-2F Seasprite"
+            self.remove_aircraft("uh2a")  # "UH-2A Seasprite"
+            self.remove_aircraft("uh2b")  # "UH-2B Seasprite"
+            self.remove_aircraft("uh2c")  # "UH-2C Seasprite"
+            self.remove_aircraft("vwv_ch46d")  # "CH-46D Sea Knight"
+            self.remove_aircraft("vwv_ch46d_late")  # "CH-46D Sea Knight (Late)"
+            self.remove_vehicle("vwv_vn_guardTower")
+            self.remove_vehicle("vap_m35_gun_truck")
+            self.remove_vehicle("vap_vc_tunnel")
+            self.remove_vehicle("vap_civ_zis_150")
+            self.remove_vehicle("_vap_loudspeakersVietnam")
+            self.remove_vehicle("vwv_cgo_usConex")
+            self.remove_vehicle("vwv_cgo_usBlu82C130")
+            self.remove_vehicle("vwv_farp_marsdenmat")
+            self.remove_vehicle("vap_oh6_cargo")
+            self.remove_vehicle("vap_us_farp_1")
+            self.remove_vehicle("vap_us_farp_2")
+            self.remove_vehicle("vap_us_farp_3")
+            self.remove_vehicle("vap_us_farp_4")
         # Chinese Military Assets Pack
         if not mod_settings.chinesemilitaryassetspack:
             self.remove_vehicle("CH_PCL181_155")
@@ -724,26 +811,29 @@ class Faction:
             self.remove_preset("HQ-22")
             self.remove_preset("DF-21D LBASM")
             self.remove_preset("YJ-12B LBASM")
+        # Iran Military Assets Pack
+        if not mod_settings.iranmilitaryassetspack:
+            self.remove_vehicle("CH_Shahed136")
+            self.remove_ship("IranFAC_MG")
+            self.remove_ship("IranFAC_MG_AShM")
         # Russian Military Assets Pack
         if not mod_settings.russianmilitaryassetspack:
             self.remove_vehicle("CH_2S35")
-            self.remove_vehicle("CH_TOS1A")
+            self.remove_vehicle("CH_2S1")
+            self.remove_vehicle("CH_2S3")
             self.remove_vehicle("CH_DSHK_HMG_RUS")
             self.remove_vehicle("CH_DSHK_HMG_UKR")
             self.remove_vehicle("CH_9M133")
             self.remove_vehicle("CH_RussianInfantry_Kord")
             self.remove_vehicle("CH_2S38_LG")
             self.remove_vehicle("CH_2S38")
-            self.remove_vehicle("PantsirS1")
-            self.remove_vehicle("PantsirS2")
+            self.remove_vehicle("CH_PantsirS2")
             self.remove_vehicle("CH_S350_50P6_9M96D")
             self.remove_vehicle("CH_S350_50P6_9M100")
             self.remove_vehicle("CH_S350_50N6")
             self.remove_vehicle("CH_S350_50K6")
             self.remove_vehicle("CH_S350_96L6")
-            self.remove_vehicle("TorM2K")
-            self.remove_vehicle("TorM2")
-            self.remove_vehicle("TorM2M")
+            self.remove_vehicle("CH_TorM2K")
             self.remove_vehicle("CH_BukM3_9A317M")
             self.remove_vehicle("CH_BukM3_9A317MA")
             self.remove_vehicle("CH_BukM3_9S36M")
@@ -751,28 +841,35 @@ class Faction:
             self.remove_vehicle("CH_BukM3_9S18M13")
             self.remove_vehicle("CH_TM62_AT_Mine")
             self.remove_vehicle("CH_T14")
-            self.remove_vehicle("CH_T90M")
             self.remove_vehicle("CH_TigrM")
-            self.remove_vehicle("CH_T90A")
             self.remove_vehicle("CH_T80BVM")
+            self.remove_vehicle("CH_BMD2")
             self.remove_vehicle("CH_BMD4")
             self.remove_vehicle("CH_3K60_BAL")
-            self.remove_vehicle("K300P")
-            self.remove_vehicle("MonolitB")
-            self.remove_vehicle("CH_IskanderM")
+            self.remove_vehicle("CH_K300P")
+            self.remove_vehicle("CH_MonolitB")
             self.remove_vehicle("CH_IskanderK")
-            self.remove_ship("CH_Project22160")
-            self.remove_ship("Admiral_Gorshkov")
+            self.remove_vehicle("CH_T72A")
+            self.remove_vehicle("CH_T72B")
+            self.remove_vehicle("CH_MTLB")
+            self.remove_vehicle("CH_BTR50PK")
+            self.remove_vehicle("CH_PT76B")
+            self.remove_vehicle("CH_BMP1")
+            self.remove_vehicle("CH_BMP1P")
+            self.remove_vehicle("CH_ASU85")
+            self.remove_vehicle("CH_T62M")
+            self.remove_vehicle("CH_9K35")
+            self.remove_vehicle("CH_ZSU234")
+            self.remove_vehicle("CH_T54A")
+            self.remove_ship("CH_Admiral_Gorshkov")
             self.remove_ship("CH_Grigorovich_AShM")
             self.remove_ship("CH_Grigorovich_LACM")
-            self.remove_ship("Karakurt_AShM")
-            self.remove_ship("Karakurt_LACM")
+            self.remove_ship("CH_Karakurt_AShM")
+            self.remove_ship("CH_Karakurt_LACM")
             self.remove_ship("CH_Steregushchiy")
             self.remove_ship("CH_Gremyashchiy_AShM")
             self.remove_ship("CH_Gremyashchiy_LACM")
             self.remove_aircraft("CH_Tu-160M2")
-            self.remove_aircraft("CH_Tu-95MSM")
-            self.remove_aircraft("CH_Mi28N")
             self.remove_aircraft("CH_Ka52")
             self.remove_aircraft("CH_Ka52K")
             self.remove_preset("BAL LBASM")
@@ -780,11 +877,6 @@ class Faction:
             self.remove_preset("Bastion-P LBASM")
             self.remove_preset("S-350")
         if not mod_settings.usamilitaryassetspack:
-            self.remove_vehicle("M142_HIMARS_GLSDB")
-            self.remove_vehicle("M142_HIMARS_ATACMS")
-            self.remove_vehicle("M142_HIMARS_GMLRS")
-            self.remove_vehicle("M142_HIMARS_PRSM")
-            self.remove_vehicle("M142_HIMARS_PRSM_ASHM")
             self.remove_vehicle("CH_M270A1_GLSDB")
             self.remove_vehicle("CH_M270A1_ATACMS")
             self.remove_vehicle("CH_M270A1_GMLRS")
@@ -809,23 +901,26 @@ class Faction:
             self.remove_vehicle("CH_NASAMS3_CP")
             self.remove_vehicle("CH_Centurion_C_RAM")
             self.remove_vehicle("CH_LAVAD")
-            self.remove_vehicle("MIM104_M903_PAC2")
-            self.remove_vehicle("MIM104_M903_PAC3")
-            self.remove_vehicle("MIM104_ECS")
-            self.remove_vehicle("MIM104_ANMPQ65")
-            self.remove_vehicle("MIM104_ANMPQ65A")
-            self.remove_vehicle("MIM104_LTAMDS")
-            self.remove_vehicle("MIM104_EPP")
-            self.remove_vehicle("MIM104_M903_PAC2_HEMTT")
-            self.remove_vehicle("MIM104_M903_PAC3_HEMTT")
-            self.remove_vehicle("MIM104_ANMPQ65_HEMTT")
-            self.remove_vehicle("MIM104_ANMPQ65A_HEMTT")
-            self.remove_vehicle("MIM104_LTAMDS_HEMTT")
+            self.remove_vehicle("CH_MIM104_M903_PAC2")
+            self.remove_vehicle("CH_MIM104_M903_PAC3")
+            self.remove_vehicle("CH_MIM104_ECS")
+            self.remove_vehicle("CH_MIM104_ANMPQ65")
+            self.remove_vehicle("CH_MIM104_ANMPQ65A")
+            self.remove_vehicle("CH_MIM104_LTAMDS")
+            self.remove_vehicle("CH_MIM104_EPP")
+            self.remove_vehicle("CH_MIM104_M903_PAC2_HEMTT")
+            self.remove_vehicle("CH_MIM104_M903_PAC3_HEMTT")
+            self.remove_vehicle("CH_MIM104_ANMPQ65_HEMTT")
+            self.remove_vehicle("CH_MIM104_ANMPQ65A_HEMTT")
+            self.remove_vehicle("CH_MIM104_LTAMDS_HEMTT")
+            self.remove_vehicle("CH_MIM104_M901_PAC2_KAT1")
+            self.remove_vehicle("CH_MIM104_ANMPQ53_KAT1")
+            self.remove_vehicle("CH_MIM104_ECS_KAT1")
+            self.remove_vehicle("CH_MIM104_EPP_KAT1")
             self.remove_vehicle("CH_THAAD_ANTPY2")
             self.remove_vehicle("CH_THAAD_M1120")
             self.remove_vehicle("CH_THAAD_TFCC")
             self.remove_vehicle("CH_MTVR")
-            self.remove_vehicle("CH_FMTV_M1083")
             self.remove_vehicle("CH_HEMTT_M977")
             self.remove_vehicle("CH_HEMTT_M983")
             self.remove_vehicle("CH_OshkoshLATV_M2")
@@ -833,26 +928,44 @@ class Faction:
             self.remove_vehicle("CH_M1A2SEPV3")
             self.remove_vehicle("CH_M10")
             self.remove_vehicle("CH_M551")
-            self.remove_vehicle("CH_OshkoshMATV_M2")
             self.remove_vehicle("CH_OshkoshMATV_MK19")
             self.remove_vehicle("CH_M2A3")
+            self.remove_vehicle("CH_AbramsX")
             self.remove_ship("CH_Constellation")
             self.remove_ship("CH_Arleigh_Burke_IIA")
             self.remove_ship("CH_Arleigh_Burke_III")
             self.remove_ship("CH_Ticonderoga")
             self.remove_ship("CH_Ticonderoga_CMP")
-            self.remove_aircraft("B-21")
+            self.remove_aircraft("CH_B-21")
             self.remove_preset("MIM-104 Patriot (Mobile)")
             self.remove_preset("MIM-104 Patriot (Stationary)")
             self.remove_preset("NASAMS 3")
             self.remove_preset("THAAD")
+        if not mod_settings.ukmilitaryassetspack:
+            self.remove_vehicle("CH_Ajax")
+            self.remove_vehicle("CH_AS90")
+            self.remove_vehicle("CH_Challenger2")
+            self.remove_vehicle("CH_Challenger3")
+            self.remove_vehicle("CH_LandRoverWolf")
+            self.remove_vehicle("CH_LandRoverWMIK_M2")
+            self.remove_vehicle("CH_LandRoverWMIK_MK19")
+            self.remove_vehicle("CH_Scimitar")
+            self.remove_vehicle("CH_Scorpion")
+            self.remove_vehicle("CH_SkySabreC2")
+            self.remove_vehicle("CH_SkySabreGiraffe")
+            self.remove_vehicle("CH_SkySabreLN")
+            self.remove_vehicle("CH_StormerHVM")
+            self.remove_vehicle("CH_Warrior")
+            self.remove_ship("CH_Type26")
+            self.remove_ship("Type45")
+            self.remove_preset("Sky Sabre Battery")
+            self.remove_preset("Sky Sabre Battery (Mobile)")
+            self.remove_preset("Stormer HVM Battery")
         if not mod_settings.ukrainemilitaryassetspack:
-            self.remove_aircraft("Su-24MU")
-            self.remove_aircraft("MiG-29MU2")
+            self.remove_aircraft("CH_Su-24MU")
+            self.remove_aircraft("CH_MiG-29MU2")
             self.remove_aircraft("CH_Su-27P1M")
-            self.remove_vehicle("T84_OplotM")
-            self.remove_vehicle("BTR-4")
-            self.remove_vehicle("CH_T64BV")
+            self.remove_vehicle("CH_BTR-4")
             self.remove_vehicle("CH_Kozak5")
             self.remove_vehicle("CH_KrAZSpartan")
             self.remove_vehicle("CH_BRDM2L1")
@@ -865,6 +978,30 @@ class Faction:
         # MiG-31BM
         if not mod_settings.mig31bm_foxhound:
             self.remove_aircraft("MiG-31BM")
+        # Mlitary Aircraft Mod 1.7.1
+        if not mod_settings.mam:
+            self.remove_aircraft("A400M_Atlas")
+            self.remove_aircraft("B2_Spirit")
+            self.remove_aircraft("C2A_Greyhound")
+            self.remove_aircraft("C5_Galaxy")
+            self.remove_aircraft("KC_10_Extender")
+            self.remove_aircraft("KC_10_Extender_D")
+            self.remove_aircraft("P3C_Orion")
+            self.remove_aircraft("V22_Osprey")
+        # Tornado f.3 ADV (1.0)
+        if not mod_settings.tornado_adv:
+            self.remove_aircraft("Tornado_ADV")
+        # VSN F35A/B/C
+        if not mod_settings.VSN_F35:
+            self.remove_aircraft("VSN_F35A")
+            self.remove_aircraft("VSN_F35B")
+            self.remove_aircraft("VSN_F35C")
+            self.remove_aircraft("VSN_F35A_AG")
+            self.remove_aircraft("VSN_F35B_AG")
+            self.remove_aircraft("VSN_F35C_AG")
+        # Warpig Productions F-111C v2.260103
+        if not mod_settings.f111c:
+            self.remove_aircraft("F111C")
 
     def remove_aircraft(self, name: str) -> None:
         for aircraft_set in [self.aircraft, self.awacs, self.tankers]:

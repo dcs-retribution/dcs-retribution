@@ -162,6 +162,15 @@ const injectedRtkApi = api.injectEndpoints({
         method: "POST",
       }),
     }),
+    selectFlight: build.mutation<
+      SelectFlightApiResponse,
+      SelectFlightApiArg
+    >({
+      query: (queryArg) => ({
+        url: `/qt/select-flight/${queryArg.flightId}`,
+        method: "POST",
+      }),
+    }),
     listSupplyRoutes: build.query<
       ListSupplyRoutesApiResponse,
       ListSupplyRoutesApiArg
@@ -173,6 +182,34 @@ const injectedRtkApi = api.injectEndpoints({
     }),
     getTgoById: build.query<GetTgoByIdApiResponse, GetTgoByIdApiArg>({
       query: (queryArg) => ({ url: `/tgos/${queryArg.tgoId}` }),
+    }),
+    tgoDestinationInRange: build.query<
+      TgoDestinationInRangeApiResponse,
+      TgoDestinationInRangeApiArg
+    >({
+      query: (queryArg) => ({
+        url: `/tgos/${queryArg.tgoId}/destination-in-range`,
+        params: { lat: queryArg.lat, lng: queryArg.lng },
+      }),
+    }),
+    setTgoDestination: build.mutation<
+      SetTgoDestinationApiResponse,
+      SetTgoDestinationApiArg
+    >({
+      query: (queryArg) => ({
+        url: `/tgos/${queryArg.tgoId}/destination`,
+        method: "PUT",
+        body: queryArg.body,
+      }),
+    }),
+    clearTgoDestination: build.mutation<
+      ClearTgoDestinationApiResponse,
+      ClearTgoDestinationApiArg
+    >({
+      query: (queryArg) => ({
+        url: `/tgos/${queryArg.tgoId}/cancel-travel`,
+        method: "PUT",
+      }),
     }),
     listAllWaypointsForFlight: build.query<
       ListAllWaypointsForFlightApiResponse,
@@ -308,6 +345,11 @@ export type OpenControlPointInfoDialogApiResponse =
 export type OpenControlPointInfoDialogApiArg = {
   cpId: string;
 };
+export type SelectFlightApiResponse =
+  /** status 200 Successful Response */ any;
+export type SelectFlightApiArg = {
+  flightId: string;
+};
 export type ListSupplyRoutesApiResponse =
   /** status 200 Successful Response */ SupplyRoute[];
 export type ListSupplyRoutesApiArg = void;
@@ -315,6 +357,24 @@ export type ListTgosApiResponse = /** status 200 Successful Response */ Tgo[];
 export type ListTgosApiArg = void;
 export type GetTgoByIdApiResponse = /** status 200 Successful Response */ Tgo;
 export type GetTgoByIdApiArg = {
+  tgoId: string;
+};
+export type TgoDestinationInRangeApiResponse =
+  /** status 200 Successful Response */ boolean;
+export type TgoDestinationInRangeApiArg = {
+  tgoId: string;
+  lat: number;
+  lng: number;
+};
+export type SetTgoDestinationApiResponse =
+  /** status 204 Successful Response */ undefined;
+export type SetTgoDestinationApiArg = {
+  tgoId: string;
+  body: LatLng;
+};
+export type ClearTgoDestinationApiResponse =
+  /** status 204 Successful Response */ undefined;
+export type ClearTgoDestinationApiArg = {
   tgoId: string;
 };
 export type ListAllWaypointsForFlightApiResponse =
@@ -395,6 +455,11 @@ export type FrontLine = {
   id: string;
   extents: LatLng[];
 };
+export type AggregateGroundUnitEntry = {
+  unit_type: string;
+  display_name: string;
+  count: number;
+};
 export type Tgo = {
   id: string;
   name: string;
@@ -403,11 +468,18 @@ export type Tgo = {
   blue: boolean;
   position: LatLng;
   units: string[];
+  reserve_units?: string[];
+  expected_inventory?: AggregateGroundUnitEntry[] | null;
+  unrendered_reserve?: AggregateGroundUnitEntry[] | null;
+  in_transit_units?: AggregateGroundUnitEntry[] | null;
+  inbound_units?: AggregateGroundUnitEntry[] | null;
   threat_ranges: number[];
   detection_ranges: number[];
   dead: boolean;
   sidc: string;
-  task?: string[];
+  task?: [string, string];
+  mobile: boolean;
+  destination?: LatLng;
 };
 export type SupplyRoute = {
   id: string;
@@ -496,9 +568,13 @@ export const {
   useOpenTgoInfoDialogMutation,
   useOpenNewControlPointPackageDialogMutation,
   useOpenControlPointInfoDialogMutation,
+  useSelectFlightMutation,
   useListSupplyRoutesQuery,
   useListTgosQuery,
   useGetTgoByIdQuery,
+  useTgoDestinationInRangeQuery,
+  useSetTgoDestinationMutation,
+  useClearTgoDestinationMutation,
   useListAllWaypointsForFlightQuery,
   useSetWaypointPositionMutation,
   useGetIadsNetworkQuery,

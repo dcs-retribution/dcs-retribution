@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Iterator, Optional
+from typing import Any, Iterator, Optional
 
 from PySide6.QtCore import QItemSelectionModel, QModelIndex, QSize
 from PySide6.QtWidgets import (
@@ -24,7 +24,7 @@ from game.factions import Faction
 from game.server import EventStream
 from game.sim import GameUpdateEvents
 from game.squadrons import Squadron
-from game.theater import ConflictTheater
+from game.theater import ConflictTheater, Player
 from qt_ui.delegates import TwoColumnRowDelegate
 from qt_ui.models import AirWingModel, AtoModel, GameModel, SquadronModel
 from qt_ui.simcontroller import SimController
@@ -53,13 +53,22 @@ class SquadronDelegate(TwoColumnRowDelegate):
         elif (row, column) == (0, 1):
             return squadron.aircraft.display_name
         elif (row, column) == (1, 0):
+            if squadron.destination is not None:
+                return (
+                    f"{squadron.location.name} - transfer ordered to "
+                    f"{squadron.destination.name}"
+                )
             return squadron.location.name
         elif (row, column) == (1, 1):
-            squadron = self.squadron(index)
-            active = len(squadron.active_pilots)
-            available = len(squadron.available_pilots)
-            on_leave = len(squadron.pilots_on_leave)
-            return f"{active} active, {available} unassigned, {on_leave} on leave"
+            pilots = len(squadron.living_pilots)
+            aircraft = squadron.owned_aircraft
+            # "unassigned" counted airframes with no free pilot to fly them, which
+            # overstated the real force available. Cap it at the crewed count.
+            unassigned = squadron.untasked_crewed_aircraft
+            return (
+                f"{pilots} {'pilot' if pilots == 1 else 'pilots'}, "
+                f"{aircraft} aircraft ({unassigned} crewed unassigned)"
+            )
         return ""
 
 
@@ -155,7 +164,7 @@ class AircraftInventoryData:
     ) -> Iterator[AircraftInventoryData]:
         for _ in range(0, squadron.untasked_aircraft):
             yield AircraftInventoryData(
-                squadron.name,
+                squadron.location.name,
                 squadron.aircraft.display_name,
                 "Idle",
                 "N/A",
@@ -221,13 +230,17 @@ class AirInventoryView(QWidget):
         self.table.setSortingEnabled(True)
 
     def iter_allocated_aircraft(self) -> Iterator[AircraftInventoryData]:
-        coalition = self.game_model.game.coalition_for(not self.enemy_info)
+        coalition = self.game_model.game.coalition_for(
+            Player.BLUE if not self.enemy_info else Player.RED
+        )
         for package in coalition.ato.packages:
             for flight in package.flights:
                 yield from AircraftInventoryData.from_flight(flight)
 
     def iter_unallocated_aircraft(self) -> Iterator[AircraftInventoryData]:
-        coalition = self.game_model.game.coalition_for(not self.enemy_info)
+        coalition = self.game_model.game.coalition_for(
+            Player.BLUE if not self.enemy_info else Player.RED
+        )
         for squadron in coalition.air_wing.iter_squadrons():
             yield from AircraftInventoryData.each_untasked_from_squadron(squadron)
 
@@ -273,21 +286,27 @@ class AirWingTabs(QTabWidget):
             self.addTab(w, "Cheats")
 
         qfu_ownfor = QFactionUnits(
-            game_model.game.coalition_for(True).faction,
+            game_model.game.coalition_for(Player.BLUE).faction,
             self,
             show_jtac=True,
+            show_doctrine=True,
+            editable=True,
+            in_use=lambda unit: self._in_use_by(unit, Player.BLUE),
         )
-        qfu_ownfor.preset_groups_changed.connect(self.preset_group_updated_ownfor)
+        qfu_ownfor.faction_changed.connect(self.faction_updated_ownfor)
         self.addTab(
             qfu_ownfor,
             "Faction OWNFOR",
         )
         qfu_opfor = QFactionUnits(
-            game_model.game.coalition_for(False).faction,
+            game_model.game.coalition_for(Player.RED).faction,
             self,
             show_jtac=True,
+            show_doctrine=True,
+            editable=True,
+            in_use=lambda unit: self._in_use_by(unit, Player.RED),
         )
-        qfu_opfor.preset_groups_changed.connect(self.preset_group_updated_opfor)
+        qfu_opfor.faction_changed.connect(self.faction_updated_opfor)
         self.addTab(
             qfu_opfor,
             "Faction OPFOR",
@@ -299,13 +318,48 @@ class AirWingTabs(QTabWidget):
         EventStream.put_nowait(events)
         self.game_model.ato_model.on_sim_update(events)
 
-    def preset_group_updated_ownfor(self, f: Faction) -> None:
-        self.preset_group_updated(f, player=True)
+    def _in_use_by(self, unit: Any, player: Player) -> Optional[str]:
+        """Why this side cannot give up ``unit`` yet, or None if it can.
 
-    def preset_group_updated_opfor(self, f: Faction) -> None:
-        self.preset_group_updated(f, player=False)
+        Deliberately counts what is ON THE MAP rather than what the faction lists:
+        the point is to keep the campaign consistent, not the paperwork.
+        """
+        coalition = self.game_model.game.coalition_for(player)
+        squadrons = [
+            s for s in coalition.air_wing.iter_squadrons() if s.aircraft == unit
+        ]
+        if squadrons:
+            names = ", ".join(sorted(str(s.name) for s in squadrons)[:3])
+            more = " and others" if len(squadrons) > 3 else ""
+            return f"{len(squadrons)} squadron(s) fly it ({names}{more})"
+        deployed = 0
+        for cp in self.game_model.game.theater.controlpoints:
+            if cp.captured != player:
+                continue
+            for tgo in cp.ground_objects:
+                for theater_unit in getattr(tgo, "units", []):
+                    if getattr(theater_unit, "unit_type", None) == unit:
+                        deployed += 1
+        if deployed:
+            return f"{deployed} of them are deployed on the map"
+        return None
 
-    def preset_group_updated(self, f: Faction, player: bool) -> None:
+    def faction_updated_ownfor(self, f: Faction) -> None:
+        self.faction_updated(f, player=Player.BLUE)
+
+    def faction_updated_opfor(self, f: Faction) -> None:
+        self.faction_updated(f, player=Player.RED)
+
+    def faction_updated(self, f: Faction, player: Player) -> None:
+        """Rebuild the coalition's forces from the faction as it now stands.
+
+        ArmedForces is built from the faction once, in Coalition.__init__, and each
+        ForceGroup freezes the unit list it could reach at that moment. So editing the
+        faction mid-campaign changed nothing that the buy menus could see: adding an
+        early-warning radar left the EWR site still offering the SAM search radars it
+        had fallen back to, and adding a second one after a rebuild never appeared at
+        all. Rebuilding here costs a moment on a dialog the player already stopped at.
+        """
         self.game_model.game.coalition_for(player).armed_forces = ArmedForces(f)
 
 

@@ -5,8 +5,12 @@
   "description": "<p>Blufor 1980s late cold war faction featuring units from NATO and NATO-aligned nations.</p>",
   "aircrafts": [
     "A-10A Thunderbolt II",
+    "A-10C Thunderbolt II (Suite 3)",
+    "A-10C Thunderbolt II (Suite 7)",
+    "AH-64D Apache Longbow",
     "A-4E Skyhawk",
     "A-6A Intruder",
+    "A-6E Intruder",
     "A-7E Corsair II",
     "AH-1W SuperCobra",
     "AJS-37 Viggen",
@@ -15,6 +19,7 @@
     "B-52H Stratofortress",
     "C-101CC Aviojet",
     "C-130",
+    "C-130J-30",
     "C-130J-30 Super Hercules",
     "C-47 Dakota",
     "CH-47D",
@@ -22,6 +27,7 @@
     "CH-53E",
     "F-14A Tomcat (Block 135-GR Late)",
     "F-14B Tomcat",
+    "F-14B(U) Tomcat",
     "F-15C Eagle",
     "F-15E Strike Eagle (Suite 4+)",
     "F-16CM Fighting Falcon (Block 50)",
@@ -29,6 +35,8 @@
     "F-4E Phantom II",
     "F-4E-45MC Phantom II",
     "F-5E Tiger II",
+    "F-5E Tiger II (FC)",
+    "F-111C Aardvark",
     "OH-58D(R) Kiowa Warrior",
     "Mi-8MTV2 Hip",
     "MiG-21bis Fishbed-N",
@@ -37,6 +45,7 @@
     "Mirage-F1CE",
     "Mirage-F1C-200",
     "Mirage-F1EE",
+    "Mirage 2000C",
     "S-3B Viking",
     "SA 342L Gazelle",
     "SA 342M Gazelle",
@@ -44,7 +53,8 @@
     "Tornado IDS",
     "UH-1H Iroquois",
     "UH-60A",
-    "UH-60L"
+    "UH-60L",
+    "MH-60L DAP"
   ],
   "awacs": [
     "E-2C Hawkeye",
@@ -52,7 +62,8 @@
   ],
   "tankers": [
     "KC-130",
-    "KC-135 Stratotanker"
+    "KC-135 Stratotanker",
+    "S-3B Tanker"
   ],
   "frontline_units": [
     "M113",
@@ -89,7 +100,7 @@
     "CV-59 Forrestal"
   ],
   "air_defense_units": [
-    "SAM Hawk SR (AN/MPQ-50)",
+    "EWR AN/FPS-117 Radar",
     "M163 Vulcan Air Defense System",
     "M48 Chaparral",
     "Flakpanzer Gepard",

@@ -24,11 +24,23 @@
     "F-4E-45MC Phantom II",
     "F-5E Tiger II",
     "F-100 Super Sabre",
+    "F-100D Super Sabre",
     "F-104C Starfighter",
     "F-104G Starfighter",
     "F-105D Thunderchief",
     "F-105G Thunderchief",
-    "B-52H Stratofortress"
+    "B-52H Stratofortress",
+    "A-1H Skyraider",
+    "AD-4 Skyraider",
+    "F-8E Crusader",
+    "F-8E(FN) Crusader",
+    "O-1E Bird Dog",
+    "RA-5C Vigilante",
+    "SH-2F Seasprite",
+    "CH-46D Sea Knight",
+    "CH-46D Sea Knight",
+    "CH-46D Sea Knight (Late)",
+    "L-1049G Constellation"
   ],
   "awacs": [
     "E-2C Hawkeye"
@@ -57,7 +69,7 @@
     "M274 1/2-ton 4x4 utility truck"
   ],
   "air_defense_units": [
-    "SAM Hawk SR (AN/MPQ-50)",
+    "EWR AN/FPS-117 Radar",
     "M163 Vulcan Air Defense System",
     "M48 Chaparral"
   ],
@@ -268,9 +280,8 @@
       "USAF 70914 George AFB"
     ],
     "F-104G Starfighter": [
-      "USAF 70925 Smoke II",
-      "USAF_70914_George_AFB",
-      "USAF_13690_Luke_AFB"
+      "USAF 435th and 476th Tactical Fighter Squadrons at Da Nang and Udorn",
+      "USAF 479th Fighter Squadron"
     ],
     "F-105D Thunderchief": [
       "465th TFS 61 0061",

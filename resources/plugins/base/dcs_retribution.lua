@@ -1,5 +1,5 @@
--- the state.json file will be updated according to this schedule, and also on each destruction or capture event
-local WRITESTATE_SCHEDULE_IN_SECONDS = 60
+-- the state.json file will be updated according to this schedule and on mission end
+local WRITESTATE_SCHEDULE_IN_SECONDS = 15
 
 logger = mist.Logger:new("DCSRetribution", "info")
 logger:info("Check that json.lua is loaded : json = "..tostring(json))
@@ -11,6 +11,7 @@ kill_events = {} -- killed units will be added via S_EVENT_KILL
 base_capture_events = {}
 destroyed_objects_positions = {} -- will be added via S_EVENT_DEAD event
 mission_ended = false
+dirty_state = false -- Track if state has changed and needs writing
 
 local function ends_with(str, ending)
    return ending == "" or str:sub(-#ending) == ending
@@ -26,11 +27,18 @@ end
 
 function write_state()
     local _debriefing_file_location = debriefing_file_location
-    if not debriefing_file_location then 
-        _debriefing_file_location = "[nil]"
+    if not debriefing_file_location or debriefing_file_location == "" then
+        error("Unable to save DCS Retribution state: debriefing file path is unavailable")
     end
 
-    local fp = io.open(_debriefing_file_location, 'w')
+    if not json then
+        error("Unable to save DCS Retribution state, JSON library is not loaded")
+    end
+
+    local fp, open_error = io.open(_debriefing_file_location, 'w')
+    if not fp then
+        error("Unable to open state file for writing: "..tostring(_debriefing_file_location).." ("..tostring(open_error)..")")
+    end
     local game_state = {
         ["crash_events"] = crash_events,
         ["dead_events"] = dead_events,
@@ -40,17 +48,17 @@ function write_state()
         ["mission_ended"] = mission_ended,
         ["destroyed_objects_positions"] = destroyed_objects_positions,
     }
-    if not json then
-        local message = string.format("Unable to save DCS Retribution state to %s, JSON library is not loaded !", _debriefing_file_location)
-        logger:error(message)
-        messageAll(message)
-    end
-    fp:write(json:encode(game_state))
+    local ok, write_error = pcall(function()
+        fp:write(json:encode(game_state))
+    end)
     fp:close()
+    if not ok then
+        error(write_error)
+    end
 end
 
 local function canWrite(name)
-    local f = io.open(name, "w")
+    local f = io.open(name, "a")
     if f then
         f:close()
         return true
@@ -123,6 +131,7 @@ local function discoverDebriefingFilePath()
 end
 
 debriefing_file_location = discoverDebriefingFilePath()
+local error_message_shown = false
 
 write_state_error_handling = function()
     local _debriefing_file_location = debriefing_file_location
@@ -131,34 +140,47 @@ write_state_error_handling = function()
         logger:error("Unable to find where to write DCS Retribution state")
     end
 
-    if pcall(write_state) then
-    else
-	    messageAll("Unable to write DCS Retribution state to ".._debriefing_file_location..
-                "\nYou can abort the mission in DCS Retribution.\n"..
-                "\n\nPlease fix your setup in DCS Retribution, make sure you are pointing to the right installation directory from the File/Preferences menu. Then after fixing the path restart DCS Retribution, and then restart DCS."..
-                "\n\nYou can also try to fix the issue manually by replacing the file <dcs_installation_directory>/Scripts/MissionScripting.lua by the one provided there : <dcs_retribution_folder>/resources/scripts/MissionScripting.lua. And then restart DCS. (This will also have to be done again after each DCS update)"..
-                "\n\nIt's not worth playing, the state of the mission will not be recorded.")
+    -- Only write if state has changed since last write
+    if dirty_state then
+        if pcall(write_state) then
+            dirty_state = false -- Reset dirty flag after successful write
+            error_message_shown = false
+        else
+            if not error_message_shown then
+                messageAll("Unable to write DCS Retribution state to ".._debriefing_file_location..
+                        "\nYou can abort the mission in DCS Retribution.\n"..
+                        "\n\nPlease fix your setup in DCS Retribution, make sure you are pointing to the right installation directory from the File/Preferences menu. Then after fixing the path restart DCS Retribution, and then restart DCS."..
+                        "\n\nYou can also try to fix the issue manually by replacing the file <dcs_installation_directory>/Scripts/MissionScripting.lua by the one provided there : <dcs_retribution_folder>/resources/scripts/MissionScripting.lua. And then restart DCS. (This will also have to be done again after each DCS update)"..
+                        "\n\nIt's not worth playing, the state of the mission will not be recorded.")
+                error_message_shown = true
+            end
+        end
     end
 
-    -- reschedule
-    mist.scheduleFunction(write_state_error_handling, {}, timer.getTime() + WRITESTATE_SCHEDULE_IN_SECONDS)
+    -- Reschedule quickly if mission is over and we still have unsaved changes,
+    -- otherwise use the normal cadence.
+    local next_schedule_in_seconds = WRITESTATE_SCHEDULE_IN_SECONDS
+    if mission_ended and dirty_state then
+        next_schedule_in_seconds = 1
+    end
+    mist.scheduleFunction(write_state_error_handling, {}, timer.getTime() + next_schedule_in_seconds)
 end
 
 activeWeapons = {}
 local function onEvent(event)
     if event.id == world.event.S_EVENT_CRASH and event.initiator then
         crash_events[#crash_events + 1] = event.initiator.getName(event.initiator)
-        write_state()
+        dirty_state = true
     end
    
     if event.id == world.event.S_EVENT_UNIT_LOST and event.initiator then
         unit_lost_events[#unit_lost_events + 1] = event.initiator.getName(event.initiator)
-        write_state()
+        dirty_state = true
     end
 	
 	if event.id == world.event.S_EVENT_KILL and event.target then
         kill_events[#kill_events + 1] = event.target.getName(event.target)
-        write_state()
+        dirty_state = true
     end
 
     if event.id == world.event.S_EVENT_DEAD and event.initiator and event.initiator.getName then
@@ -170,18 +192,88 @@ local function onEvent(event)
         destruction.z = position.p.z
         destruction.type = event.initiator:getTypeName()
         destruction.orientation = mist.getHeading(event.initiator) * 57.3
-        destroyed_objects_positions[#destroyed_objects_positions + 1] = destruction
-        write_state()
+        -- Only track actual units/buildings, not debris/crash models
+        if destruction.type ~= nil and 
+           string.find(destruction.type, "GENERIC_CRASH_MODEL") == nil and
+           string.find(destruction.type, "_CRASH") == nil then
+            destroyed_objects_positions[#destroyed_objects_positions + 1] = destruction
+        end
+        dirty_state = true
     end
 
     if event.id == world.event.S_EVENT_MISSION_END then
         mission_ended = true
-        write_state()
+        dirty_state = true
+        if pcall(write_state) then
+            dirty_state = false
+        end
     end
 
 end
 
 mist.addEventHandler(onEvent)
 
--- create the state.json file and start the scheduling
+dirty_state = true
 write_state_error_handling()
+
+-- Escort leash
+-- Escorts are kept within their engagement range relative to the escorted group.
+-- This is driven by the mission-injected dcsRetribution.Escorts table.
+
+local function escort_leash_get_group(id)
+    local group_id = tonumber(id)
+    if not group_id or group_id <= 0 then
+        return nil
+    end
+    -- DCS has no Group.getByID; resolve the mission group id to a name via mist.
+    local data = mist.DBs.groupsById and mist.DBs.groupsById[group_id]
+    return data and Group.getByName(data.groupName) or nil
+end
+
+local function escort_leash_set_roe(group, roe)
+    if not group then
+        return
+    end
+    local controller = group:getController()
+    if controller then
+        controller:setOption(AI.Option.Air.id.ROE, roe)
+    end
+end
+
+local function escort_leash_update()
+    -- Keep running even if dcsRetribution data isn't available yet (trigger ordering)
+    if not dcsRetribution or type(dcsRetribution.Escorts) ~= "table" then
+        return timer.getTime() + 10
+    end
+
+    for _, pair in pairs(dcsRetribution.Escorts) do
+        local escort_group = escort_leash_get_group(pair.escortGroupId)
+        local escorted_group = escort_leash_get_group(pair.escortedGroupId)
+
+        -- If the escorted group no longer exists (dead/despawned), ensure escort isn't stuck.
+        if escort_group and not escorted_group then
+            escort_leash_set_roe(escort_group, AI.Option.Air.val.ROE.OPEN_FIRE)
+        elseif escort_group and escorted_group then
+            local escort_unit = escort_group:getUnit(1)
+            local escorted_unit = escorted_group:getUnit(1)
+            if escort_unit and escorted_unit then
+                local escort_pos = escort_unit:getPoint()
+                local escorted_pos = escorted_unit:getPoint()
+                local dx = escort_pos.x - escorted_pos.x
+                local dz = escort_pos.z - escorted_pos.z
+                local distance = math.sqrt(dx * dx + dz * dz)
+
+                local max_dist = tonumber(pair.engagementRangeMeters) or 0
+                if max_dist > 0 and distance > max_dist then
+                    escort_leash_set_roe(escort_group, AI.Option.Air.val.ROE.RETURN_FIRE)
+                else
+                    escort_leash_set_roe(escort_group, AI.Option.Air.val.ROE.OPEN_FIRE)
+                end
+            end
+        end
+    end
+
+    return timer.getTime() + 10
+end
+
+timer.scheduleFunction(escort_leash_update, nil, timer.getTime() + 1)

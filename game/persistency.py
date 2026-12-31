@@ -35,7 +35,101 @@ class DummyObject:
 
 class MigrationUnpickler(pickle.Unpickler):
     """Custom unpickler to migrate campaign save-files for when components have been moved"""
+
     def find_class(self, module: Any, name: str) -> Any:
+        handlers = [
+            self._handle_airport_migrations,
+            self._handle_weather_classes,
+            self._handle_ch_russian_assets,
+            self._handle_ch_usa_assets,
+            self._handle_ch_ukraine_assets,
+            self._handle_high_digit_sams,
+            self._handle_su30,
+            self._handle_misc,
+        ]
+
+        for handler in handlers:
+            result = handler(module, name)
+            if result is not None:
+                return result
+
+        # Fallback to default behavior with special handling
+        return self._handle_default(module, name)
+
+    def _handle_airport_migrations(self, module: str, name: str) -> Any:
+        """Handle airport name changes across all terrains"""
+        # Kola terrain airports
+        if module == "dcs.terrain.kola.airports":
+            if name == "Lakselv":
+                from dcs.terrain.kola.airports import Banak
+                return Banak
+            elif name == "Severomorsk1":
+                from dcs.terrain.kola.airports import Severomorsk_1
+                return Severomorsk_1
+            elif name == "Severomorsk3":
+                from dcs.terrain.kola.airports import Severomorsk_3
+                return Severomorsk_3
+            elif name == "Olenegorsk":
+                from dcs.terrain.kola.airports import Olenya
+                return Olenya
+            elif name == "Bas_100":
+                from dcs.terrain.kola.airports import Vuojarvi
+                return Vuojarvi
+            elif name == "Alakourtti":
+                from dcs.terrain.kola.airports import Alakurtti
+                return Alakurtti
+        
+        # Sinai terrain airports
+        if module == "dcs.terrain.sinai.airports":
+            if name == "Borj_El_Arab_International_Airport":
+                from dcs.terrain.sinai.airports import Borg_El_Arab_International_Airport
+                return Borg_El_Arab_International_Airport
+            elif name == "Palmahim":
+                from dcs.terrain.sinai.airports import Palmachim
+                return Palmachim
+        
+        # Syria terrain airports
+        if module == "dcs.terrain.syria.airports":
+            if name == "Amman":
+                from dcs.terrain.syria.airports import Marka
+                return Marka
+            elif name.startswith("Helipad_"):
+                return dcs.terrain.Airport  # use base-class if airport was removed
+        
+        # Afghanistan terrain airports
+        if module == "dcs.terrain.afghanistan.airports":
+            if name == "Khost_Heliport":
+                from dcs.terrain.afghanistan.airports import FOB_Salerno
+                return FOB_Salerno
+        
+        # Falklands terrain airports
+        if module == "dcs.terrain.falklands.airports":
+            if name == "Aerodromo_De_Tolhuin":
+                from dcs.terrain.falklands.airports import Tolhuin
+                return Tolhuin
+            elif name == "Porvenir_Airfield":
+                from dcs.terrain.falklands.airports import Porvenir
+                return Porvenir
+            elif name == "Aeropuerto_de_Gobernador_Gregores":
+                from dcs.terrain.falklands.airports import Gobernador_Gregores
+                return Gobernador_Gregores
+            elif name == "Aerodromo_O_Higgins":
+                from dcs.terrain.falklands.airports import O_Higgins
+                return O_Higgins
+            elif name == "Hipico":
+                from dcs.terrain.falklands.airports import Hipico_Flying_Club
+                return Hipico_Flying_Club
+        
+        # Germany Cold War terrain airports
+        if module == "dcs.terrain.germanycoldwar.airports":
+            if name == "Leipzig_Halle":
+                from dcs.terrain.germanycoldwar.airports import Schkeuditz
+                return Schkeuditz
+        
+        return None
+
+    def _handle_weather_classes(self, module: str, name: str) -> Any:
+        """Handle migrations for weather-related classes"""
         if name == "NightMissions":
             from game.settings import NightMissions
             return NightMissions
@@ -66,16 +160,171 @@ class MigrationUnpickler(pickle.Unpickler):
         if name == "Thunderstorm":
             from game.weather.weather import Thunderstorm
             return Thunderstorm
-        if name == "Hipico":
-            return dcs.terrain.falklands.airports.Hipico_Flying_Club
-        if name in ["SaveManager", "SaveGameBundle"]:
-            return DummyObject
-        if name in ["CaletaTortel", "Caleta_Tortel_Airport"]:
-            return dcs.terrain.Airport  # use base-class if airport was removed
-        if name == "Superbug_AITanker":
-            return pydcs_extensions.fa18efg.FA_18ET
+        
+        return None
+
+    def _handle_ch_russian_assets(self, module: str, name: str) -> Any:
+        """Handle migrations for Russian military assets pack"""
+        if module != "pydcs_extensions.russianmilitaryassetspack.russianmilitaryassetspack":
+            return None
+        
+        if name == "Admiral_Gorshkov":
+            from pydcs_extensions.russianmilitaryassetspack import CH_Admiral_Gorshkov
+            return CH_Admiral_Gorshkov
+        if name == "Karakurt_AShM":
+            from pydcs_extensions.russianmilitaryassetspack import CH_Karakurt_AShM
+            return CH_Karakurt_AShM
+        if name == "Karakurt_LACM":
+            from pydcs_extensions.russianmilitaryassetspack import CH_Karakurt_LACM
+            return CH_Karakurt_LACM
+        if name == "K300P":
+            from pydcs_extensions.russianmilitaryassetspack import CH_K300P
+            return CH_K300P
+        if name == "MonolitB":
+            from pydcs_extensions.russianmilitaryassetspack import CH_MonolitB
+            return CH_MonolitB
+        if name == "TorM2K":
+            from pydcs_extensions.russianmilitaryassetspack import CH_TorM2K
+            return CH_TorM2K
+        if name == "PantsirS2":
+            from pydcs_extensions.russianmilitaryassetspack import CH_PantsirS2
+            return CH_PantsirS2
+        if name == "CH_TOS1A":
+            from dcs.vehicles import Artillery
+            return Artillery.CHAP_TOS1A
+        if name == "CH_Mi28N":
+            from dcs.helicopters import Mi_28N
+            return Mi_28N
+        if name == "CH_Tu_95MSM":
+            from dcs.planes import Tu_95MS
+            return Tu_95MS
+        if name == "PantsirS1":
+            from dcs.vehicles import AirDefence
+            return AirDefence.CHAP_PantsirS1
+        if name == "TorM2":
+            from dcs.vehicles import AirDefence
+            return AirDefence.CHAP_TorM2
+        if name == "TorM2M":
+            from dcs.vehicles import AirDefence
+            return AirDefence.CHAP_TorM2
+        if name == "CH_T90A":
+            from dcs.vehicles import Armor
+            return Armor.CHAP_T90M
+        if name == "CH_T90M":
+            from dcs.vehicles import Armor
+            return Armor.CHAP_T90M
+        if name == "CH_IskanderM":
+            from dcs.vehicles import MissilesSS
+            return MissilesSS.CHAP_9K720_HE
+        if name == "CH_Project22160":
+            from dcs.ships import CHAP_Project22160
+            return CHAP_Project22160
+        
+        return None
+    
+    def _handle_ch_usa_assets(self, module: str, name: str) -> Any:
+        """Handle migrations for the US military assets pack: the MIM-104 Patriot
+        classes were renamed with the pack's CH_ prefix (MIM104_* -> CH_MIM104_*), and
+        the mod 2.4.x export refresh renamed/removed units (HIMARS M142 -> M270A1, the
+        FMTV/M-ATV trucks, B-21) -> map old saves to the closest current class."""
+        if module != "pydcs_extensions.usamilitaryassetspack.usamilitaryassetspack":
+            return None
+        from pydcs_extensions.usamilitaryassetspack import usamilitaryassetspack
+
+        if name.startswith("MIM104_"):
+            return getattr(usamilitaryassetspack, "CH_" + name, None)
+        # Mod -> native DCS: ED shipped these as CHAP units, so migrate old saves to the
+        # native class (mirrors the CH Russia handler above and the groundunittype
+        # display-name migrator). The HIMARS variants ED didn't add (GLSDB / PrSM /
+        # PrSM-AShM) fall back to the closest native CHAP HIMARS.
+        from dcs.vehicles import Armor, Artillery, Unarmed
+
+        native = {
+            "M142_HIMARS_GLSDB": Artillery.CHAP_M142_GMLRS_M31,
+            "M142_HIMARS_ATACMS": Artillery.CHAP_M142_ATACMS_M48,
+            "M142_HIMARS_GMLRS": Artillery.CHAP_M142_GMLRS_M31,
+            "M142_HIMARS_PRSM": Artillery.CHAP_M142_ATACMS_M48,
+            "M142_HIMARS_PRSM_ASHM": Artillery.CHAP_M142_ATACMS_M48,
+            "CH_FMTV_M1083": Unarmed.CHAP_M1083,
+            "CH_OshkoshMATV_M2": Armor.CHAP_MATV,
+        }
+        if name in native:
+            return native[name]
+        # The B-21 has no native DCS equivalent -> a rename within the mod.
+        if name == "B_21":
+            return getattr(usamilitaryassetspack, "CH_B_21", None)
+        return None
+
+    def _handle_ch_ukraine_assets(self, module: str, name: str) -> Any:
+        """Ukraine pack 2.0.0: the mod renamed the BTR-4, Su-24MU and MiG-29MU2 with
+        its CH_ prefix, and ED shipped the T-64BV and T-84 Oplot-M as native CHAP units."""
+        if module != "pydcs_extensions.ukrainemilitaryassetspack.ukrainemilitaryassetspack":
+            return None
+        from dcs.vehicles import Armor
+
+        native = {
+            "CH_T64BV": Armor.CHAP_T64BV,
+            "T84_OplotM": Armor.CHAP_T84OplotM,
+        }
+        if name in native:
+            return native[name]
+        if name in ("BTR_4", "Su_24MU", "MiG_29MU2"):
+            from pydcs_extensions.ukrainemilitaryassetspack import (
+                ukrainemilitaryassetspack,
+            )
+
+            return getattr(ukrainemilitaryassetspack, "CH_" + name, None)
+        return None
+
+    def _handle_high_digit_sams(self, module: str, name: str) -> Any:
+        """Handle migrations for the High Digit SAMs pack"""
+        if module != "pydcs_extensions.highdigitsams.highdigitsams":
+            return None
+
+        # 2.1.0 dropped the S-300PS/SA-10B family and the KS-19/Fire Can pair. ED had
+        # meanwhile added all of them to base DCS, so an old save resolves to the native
+        # class (mirrors the CH handlers above and the groundunittype display-name
+        # migrator, so both resolution paths agree). The mod's 5P85SE/SU launchers were
+        # "_mod" variants of the same two TELs, and its 30N6 trailer of the Flap Lid-B.
+        from dcs.vehicles import AirDefence
+
+        native = {
+            "AAA_SON_9_Fire_Can": AirDefence.SON_9,
+            "AAA_100mm_KS_19": AirDefence.KS_19,
+            "SAM_SA_10B_S_300PS_54K6_CP": AirDefence.S_300PS_54K6_cp,
+            "SAM_SA_10B_S_300PS_30N6_TR": AirDefence.S_300PS_5H63C_30H6_tr,
+            "SAM_SA_10B_S_300PS_40B6M_TR": AirDefence.S_300PS_40B6M_tr,
+            "SAM_SA_10B_S_300PS_40B6MD_SR": AirDefence.S_300PS_40B6MD_sr,
+            "SAM_SA_10B_S_300PS_64H6E_SR": AirDefence.S_300PS_64H6E_sr,
+            "SAM_SA_10B_S_300PS_5P85SE_LN": AirDefence.S_300PS_5P85C_ln,
+            "SAM_SA_10B_S_300PS_5P85SU_LN": AirDefence.S_300PS_5P85D_ln,
+            "SAM_SA_10__5V55RUD__S_300PS_LN_5P85CE": AirDefence.S_300PS_5P85C_ln,
+            "SAM_SA_10__5V55RUD__S_300PS_LN_5P85DE": AirDefence.S_300PS_5P85D_ln,
+        }
+        return native.get(name)
+
+    def _handle_su30(self, module: str, name: str) -> Any:
+        """Handle migrations for Su-30 aircraft variants"""
+        if name == "Su_30MKA_AG":
+            from pydcs_extensions.su30 import Su_30MKA
+            return Su_30MKA
+        if name == "Su_30MKI_AG":
+            from pydcs_extensions.su30 import Su_30MKI
+            return Su_30MKI
+        if name == "Su_30SM_AG":
+            from pydcs_extensions.su30 import Su_30SM
+            return Su_30SM
+        if name == "Su_30MKM_AG":
+            from pydcs_extensions.su30 import Su_30MKM
+            return Su_30MKM
+
+        return None
+    
+    def _handle_misc(self, module: str, name: str) -> Any:
+        """Handle migrations for mods"""
         if module == "pydcs_extensions.f4b.f4b":
             return pydcs_extensions.f4
+
         if module == "pydcs_extensions.irondome.irondome":
             if name in ["I9K57_URAGAN", "I9K51_GRAD", "I9K58_SMERCH"]:
                 return None
@@ -83,6 +332,7 @@ class MigrationUnpickler(pickle.Unpickler):
                 return ELM2084_MMR_AD_RT
             elif name == "IRON_DOME_CP":
                 return Iron_Dome_David_Sling_CP
+        
         if module == "pydcs_extensions.swedishmilitaryassetspack.swedishmilitaryassetspack":
             if name == "BV410_RBS90":
                 return RBS_90
@@ -92,49 +342,20 @@ class MigrationUnpickler(pickle.Unpickler):
                 return Artillerisystem08_M982
             elif name == "BV410_RBS70":
                 return RBS_70
-        if module == "dcs.terrain.kola.airports":
-            if name == "Lakselv":
-                from dcs.terrain.kola.airports import Banak
-                return Banak
-            elif name == "Severomorsk1":
-                from dcs.terrain.kola.airports import Severomorsk_1
-                return Severomorsk_1
-            elif name == "Severomorsk3":
-                from dcs.terrain.kola.airports import Severomorsk_3
-                return Severomorsk_3
-            elif name == "Olenegorsk":
-                from dcs.terrain.kola.airports import Olenya
-                return Olenya
-            elif name == "Bas_100":
-                from dcs.terrain.kola.airports import Vuojarvi
-                return Vuojarvi
-            elif name == "Alakourtti":
-                from dcs.terrain.kola.airports import Alakurtti
-                return Alakurtti
-        if module == "dcs.terrain.syria.airports":
-            if name == "Amman":
-                from dcs.terrain.syria.airports import Marka
-                return Marka
-            elif name in [
-                "Helipad_88",
-                "Helipad_183",
-                "Helipad_217",
-                "Helipad_218"
-            ]:
-                return dcs.terrain.Airport  # use base-class if airport was removed
-        if module == "dcs.terrain.falklands.airports":
-            if name == "Aerodromo_De_Tolhuin":
-                from dcs.terrain.falklands.airports import Tolhuin
-                return Tolhuin
-            elif name == "Porvenir_Airfield":
-                from dcs.terrain.falklands.airports import Porvenir
-                return Porvenir
-            elif name == "Aeropuerto_de_Gobernador_Gregores":
-                from dcs.terrain.falklands.airports import Gobernador_Gregores
-                return Gobernador_Gregores
-            elif name == "Aerodromo_O_Higgins":
-                from dcs.terrain.falklands.airports import O_Higgins
-                return O_Higgins
+        
+        if name == "Superbug_AITanker":
+            return pydcs_extensions.fa18efg.FA_18ET
+        
+        if name in ["SaveManager", "SaveGameBundle"]:
+            return DummyObject
+        if name in ["CaletaTortel", "Caleta_Tortel_Airport"]:
+            return dcs.terrain.Airport  # use base-class if airport was removed
+        
+        return None
+    
+    def _handle_default(self, module: str, name: str) -> Any:
+        """Handle default class resolution with fallback logic"""
+        # Special handling for vehicles and ships with case conversion
         if module in ["dcs.vehicles", "dcs.ships"]:
             try:
                 return super().find_class(module, name)

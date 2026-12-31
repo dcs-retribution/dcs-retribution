@@ -33,6 +33,30 @@ class NightMissions(Enum):
     OnlyNight = "nightmissions_onlynight"
 
 
+@unique
+class FastForwardStopCondition(Enum):
+    DISABLED = "Fast forward disabled"
+    FIRST_CONTACT = "First contact"
+    PLAYER_TAKEOFF = "Player takeoff time"
+    PLAYER_TAXI = "Player taxi time"
+    PLAYER_STARTUP = "Player startup time"
+    PLAYER_AT_IP = "Player at IP"
+    MANUAL = "Manual fast forward control"
+
+
+@unique
+class CombatResolutionMethod(Enum):
+    PAUSE = "Pause simulation"
+    RESOLVE = "Resolve combat"
+    SKIP = "Skip combat"
+
+
+@unique
+class DefaultPlayerLaserCode(Enum):
+    DEFAULT_1688 = "Default (1688)"
+    ALLOCATE_OWN = "Allocate own (unique per flight)"
+
+
 DIFFICULTY_PAGE = "Difficulty"
 
 AI_DIFFICULTY_SECTION = "AI Difficulty"
@@ -375,6 +399,18 @@ class Settings:
             "lower threat range generally means less BARCAPs are planned."
         ),
     )
+    max_threat_range: int = bounded_int_option(
+        "Maxiumum threat range (NM)",
+        page=CAMPAIGN_DOCTRINE_PAGE,
+        section=DOCTRINE_DISTANCES_SECTION,
+        default=200,
+        min=60,
+        max=500,
+        detail=(
+            "Provides an upper limit to threat-ranges to avoid partial nav-meshes, which leads to errors. "
+            "Lower this setting further if the map's bounds aren't covered by the nav-mesh."
+        ),
+    )
     cas_engagement_range_distance: int = bounded_int_option(
         "CAS engagement range (NM)",
         page=CAMPAIGN_DOCTRINE_PAGE,
@@ -494,6 +530,54 @@ class Settings:
         detail=(
             "Restricts weapon availability based on the campaign date. Data is "
             "extremely incomplete so does not affect all weapons."
+        ),
+    )
+    restrict_props_by_date: bool = boolean_option(
+        "Restrict aircraft options by date (WIP)",
+        page=CAMPAIGN_MANAGEMENT_PAGE,
+        section=GENERAL_SECTION,
+        default=False,
+        detail=(
+            "Restricts era-defining aircraft mission options (e.g. the JHMCS helmet "
+            "cueing selection) based on the campaign date: gated options are hidden "
+            "from the payload editor and clamped to a period-correct value at "
+            "mission generation. Independent of the weapons restriction so either "
+            "can be enforced alone. Data is curated per airframe and incomplete."
+        ),
+    )
+    motorpool_enabled: bool = boolean_option(
+        "Spawn strikeable motorpool reserves",
+        page=CAMPAIGN_MANAGEMENT_PAGE,
+        section=GENERAL_SECTION,
+        default=True,
+        detail=(
+            "Render each control point's not-yet-deployed reserve armor as a "
+            "strikeable motorpool (only where the campaign authored one). "
+            "Destroying reserves forces the owner to repurchase."
+        ),
+    )
+    motorpool_spawn_cap: int = bounded_int_option(
+        "Maximum motorpool vehicles per turn",
+        page=CAMPAIGN_MANAGEMENT_PAGE,
+        section=GENERAL_SECTION,
+        default=10,
+        min=0,
+        max=25,
+        detail=(
+            "Caps how many reserve vehicles a control point renders across its "
+            "motorpool(s) per turn. Lower this if motorpools hurt mission "
+            "performance."
+        ),
+    )
+    apply_target_overrides_to_loadouts: bool = boolean_option(
+        "Apply target-based weapon settings to player loadouts",
+        page=CAMPAIGN_MANAGEMENT_PAGE,
+        section=GENERAL_SECTION,
+        default=True,
+        detail=(
+            "When enabled, applies target-specific weapon settings from weapon "
+            "configurations to player-controlled aircraft. AI aircraft always receive "
+            "target-based settings. This includes settings for degraded loadouts."
         ),
     )
     prefer_squadrons_with_matching_primary_task: bool = boolean_option(
@@ -638,6 +722,16 @@ class Settings:
         HQ_AUTOMATION_SECTION,
         default=True,
     )
+    automate_opfor_front_line_stance: bool = boolean_option(
+        "Automatically manage OPFOR front line stances",
+        CAMPAIGN_MANAGEMENT_PAGE,
+        HQ_AUTOMATION_SECTION,
+        default=True,
+        detail=(
+            "Only applies while the OPFOR buy/sell cheat is enabled. Otherwise "
+            "the OPFOR AI always manages its own stances."
+        ),
+    )
     auto_procurement_balance: int = bounded_int_option(
         "AI ground unit procurement budget ratio (%) for OWNFOR",
         CAMPAIGN_MANAGEMENT_PAGE,
@@ -758,44 +852,45 @@ class Settings:
 
     # Mission Generator
     # Gameplay
-    fast_forward_to_first_contact: bool = boolean_option(
-        "Fast forward mission to first contact (WIP)",
+    fast_forward_stop_condition: FastForwardStopCondition = choices_option(
+        "Fast forward until",
         page=MISSION_GENERATOR_PAGE,
         section=GAMEPLAY_SECTION,
-        default=False,
-        detail=(
-            "If enabled, the mission will be generated at the point of first contact."
-        ),
-    )
-    player_mission_interrupts_sim_at: Optional[StartType] = choices_option(
-        "Player missions interrupt fast forward",
-        page=MISSION_GENERATOR_PAGE,
-        section=GAMEPLAY_SECTION,
-        default=StartType.COLD,
+        default=FastForwardStopCondition.PLAYER_STARTUP,
         choices={
-            "Never": None,
-            "At startup time": StartType.COLD,
-            "At taxi time": StartType.WARM,
-            "At takeoff time": StartType.RUNWAY,
+            "No fast forward": FastForwardStopCondition.DISABLED,
+            "Player startup time": FastForwardStopCondition.PLAYER_STARTUP,
+            "Player taxi time": FastForwardStopCondition.PLAYER_TAXI,
+            "Player takeoff time": FastForwardStopCondition.PLAYER_TAKEOFF,
+            "Player at IP": FastForwardStopCondition.PLAYER_AT_IP,
+            "First contact": FastForwardStopCondition.FIRST_CONTACT,
+            "Manual": FastForwardStopCondition.MANUAL,
         },
         detail=(
-            "Determines what player mission states will interrupt fast-forwarding to "
-            "first contact, if enabled. If never is selected player missions will not "
-            "impact simulation and player missions may be generated mid-flight. The "
-            "other options will cause the mission to be generated as soon as a player "
-            "mission reaches the set state or at first contact, whichever comes first."
+            "Determines when fast forwarding stops: "
+            "No fast forward: disables fast forward. "
+            "Player startup time: fast forward until player startup time. "
+            "Player taxi time: fast forward until player taxi time. "
+            "Player takeoff time: fast forward until player takeoff time. "
+            "First contact: fast forward until first contact between blue and red units. "
+            "Manual: manually control fast forward. Show manual controls with --show-sim-speed-controls."
         ),
     )
-    auto_resolve_combat: bool = boolean_option(
-        "Auto-resolve combat during fast-forward (WIP)",
+    combat_resolution_method: CombatResolutionMethod = choices_option(
+        "Resolve combat when fast forwarding by",
         page=MISSION_GENERATOR_PAGE,
         section=GAMEPLAY_SECTION,
-        default=False,
+        default=CombatResolutionMethod.PAUSE,
+        choices={
+            "Pause": CombatResolutionMethod.PAUSE,
+            "Resolving combat (WIP)": CombatResolutionMethod.RESOLVE,
+            "Skipping combat": CombatResolutionMethod.SKIP,
+        },
         detail=(
-            "If enabled, aircraft entering combat during fast forward will have their "
-            "combat auto-resolved after a period of time. This allows the simulation "
-            "to advance further into the mission before requiring mission generation, "
-            "but simulation is currently very rudimentary so may result in huge losses."
+            "Determines what happens when combat occurs when fast forwarding. "
+            "Pause: pause fast forward and generate mission. Fast forwarding may stop before the condition specified in the above setting. "
+            "Resolving combat (WIP): auto resolve combat. This method is very rudimentary and will result in large losses. "
+            "Skipping combat: skip combat as if it did not occur."
         ),
     )
     supercarrier: bool = boolean_option(
@@ -810,8 +905,25 @@ class Settings:
         GAMEPLAY_SECTION,
         default=True,
     )
+    generate_portable_tacans: bool = boolean_option(
+        "Place portable TACAN beacons at blue airfields",
+        MISSION_GENERATOR_PAGE,
+        GAMEPLAY_SECTION,
+        default=False,
+        detail=(
+            "Automatically places a portable TACAN beacon at blue-captured "
+            "airfields that don't already have a built-in TACAN from the "
+            "terrain data. An unused X-band channel is assigned to each."
+        ),
+    )
     generate_marks: bool = boolean_option(
         "Put objective markers on the map",
+        MISSION_GENERATOR_PAGE,
+        GAMEPLAY_SECTION,
+        default=True,
+    )
+    eplrs_enabled: bool = boolean_option(
+        "Enable EPLRS",
         MISSION_GENERATOR_PAGE,
         GAMEPLAY_SECTION,
         default=True,
@@ -871,6 +983,19 @@ class Settings:
         choices={v.value: v for v in StartType},
         default=StartType.COLD,
         detail="Default start type for flights containing Player/Client slots.",
+    )
+    default_player_laser_code: DefaultPlayerLaserCode = choices_option(
+        "Default laser code for Player flights",
+        page=MISSION_GENERATOR_PAGE,
+        section=GAMEPLAY_SECTION,
+        choices={v.value: v for v in DefaultPlayerLaserCode},
+        default=DefaultPlayerLaserCode.ALLOCATE_OWN,
+        detail=(
+            "Allocate own gives every newly-created player flight a unique TGP/"
+            "weapon laser code. Default (1688) leaves the code unset so bombs "
+            "and the cockpit TGP fall back to 1688. Affects newly-created "
+            "flights only; existing flights are unchanged."
+        ),
     )
     nevatim_parking_fix: bool = boolean_option(
         "Force air-starts for aircraft at Nevatim and Ramon Airbase inoperable parking slots",
@@ -1408,14 +1533,110 @@ class Settings:
     def deserialize_state_dict(state: dict[str, Any]) -> dict[str, Any]:
         # restore Enum & timedelta types
         s = Settings()
-        for key, value in state.items():
-            if isinstance(s.__dict__.get(key), timedelta) and isinstance(value, int):
+        Settings._migrate_legacy_fast_forward(state)
+        for key, value in list(state.items()):
+            default = s.__dict__.get(key)
+            if isinstance(default, Enum):
+                # Restore the stored member, falling back to the field default
+                # for any value that no longer resolves to a member of this
+                # field's enum -- a stale/renamed choice, or a legacy non-enum
+                # value such as None or a bool. Otherwise the bad value crashes
+                # the load and later the settings UI via text_for_value.
+                restored = Settings._restore_enum(value, type(default))
+                state[key] = restored if restored is not None else default
+            elif isinstance(default, timedelta) and isinstance(value, int):
                 state[key] = timedelta(minutes=value)
-            elif isinstance(s.__dict__.get(key), Enum) and isinstance(value, str):
-                state[key] = eval(value)
             elif isinstance(value, dict):
                 state[key] = s.obj_hook(value)
         return state
+
+    @staticmethod
+    def _restore_enum(value: Any, enum_cls: type[Enum]) -> Optional[Enum]:
+        """Resolve a serialized value to a member of enum_cls, or None if it no
+        longer maps to one (stale, renamed, or a legacy non-enum value)."""
+        if isinstance(value, enum_cls):
+            return value
+        # Accept the JSON form {"Enum": "EnumName.MEMBER"} and the bare
+        # "EnumName.MEMBER" string; ignore anything that does not eval to a
+        # member of this field's enum.
+        expr: Optional[str] = None
+        if isinstance(value, dict):
+            inner = value.get("Enum")
+            if isinstance(inner, str):
+                expr = inner
+        elif isinstance(value, str):
+            expr = value
+        if expr is not None:
+            try:
+                restored = eval(expr)
+            except Exception:
+                return None
+            if isinstance(restored, enum_cls):
+                return restored
+        return None
+
+    @staticmethod
+    def _migrate_legacy_fast_forward(state: dict[str, Any]) -> None:
+        """Map pre-#684 fast-forward settings onto the current enums.
+
+        Before #684 fast-forward was three separate fields::
+
+            fast_forward_to_first_contact: bool          # was it enabled
+            player_mission_interrupts_sim_at: Optional[StartType]
+                # None=Never, COLD=startup, WARM=taxi, RUNWAY=takeoff
+            auto_resolve_combat: bool
+
+        #684 replaced them with ``fast_forward_stop_condition`` /
+        ``combat_resolution_method``. Translate old saves so the user keeps an
+        equivalent setting instead of crashing on load, and normalize the legacy
+        "Never"/None sentinel (which has no enum member) to "no fast forward".
+        """
+        legacy_ff = state.pop("fast_forward_to_first_contact", None)
+        legacy_interrupt = state.pop("player_mission_interrupts_sim_at", None)
+        legacy_auto = state.pop("auto_resolve_combat", None)
+
+        if "fast_forward_stop_condition" not in state and legacy_ff is not None:
+            if not legacy_ff:
+                state["fast_forward_stop_condition"] = FastForwardStopCondition.DISABLED
+            else:
+                interrupt = Settings._resolve_start_type(legacy_interrupt)
+                if interrupt is None:
+                    state["fast_forward_stop_condition"] = (
+                        FastForwardStopCondition.FIRST_CONTACT
+                    )
+                else:
+                    state["fast_forward_stop_condition"] = {
+                        StartType.COLD: FastForwardStopCondition.PLAYER_STARTUP,
+                        StartType.WARM: FastForwardStopCondition.PLAYER_TAXI,
+                        StartType.RUNWAY: FastForwardStopCondition.PLAYER_TAKEOFF,
+                    }.get(interrupt, FastForwardStopCondition.FIRST_CONTACT)
+
+        if "combat_resolution_method" not in state and legacy_auto is not None:
+            state["combat_resolution_method"] = (
+                CombatResolutionMethod.RESOLVE
+                if legacy_auto
+                else CombatResolutionMethod.PAUSE
+            )
+
+        # A "none"/"Never"/None value stored directly under the new key has no
+        # matching enum member; treat that family as "no fast forward".
+        ff = state.get("fast_forward_stop_condition")
+        if ff is None and "fast_forward_stop_condition" in state:
+            state["fast_forward_stop_condition"] = FastForwardStopCondition.DISABLED
+        elif isinstance(ff, str) and ff.strip().lower() in {"none", "never", ""}:
+            state["fast_forward_stop_condition"] = FastForwardStopCondition.DISABLED
+
+    @staticmethod
+    def _resolve_start_type(value: Any) -> Optional[StartType]:
+        """Coerce a serialized legacy value to a StartType member, or None."""
+        if isinstance(value, StartType):
+            return value
+        if isinstance(value, str):
+            name = value.rsplit(".", 1)[-1]
+            for member in StartType:
+                if name == member.name or value == member.value:
+                    return member
+        return None
 
     @classmethod
     def _field_description(cls, settings_field: Field[Any]) -> OptionDescription:

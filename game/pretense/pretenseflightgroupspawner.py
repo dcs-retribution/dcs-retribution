@@ -25,7 +25,7 @@ from game.missiongenerator.aircraft.flightgroupspawner import (
 )
 from game.missiongenerator.missiondata import MissionData
 from game.naming import NameGenerator
-from game.theater import Airfield, ControlPoint, Fob, NavalControlPoint
+from game.theater import Airfield, ControlPoint, Fob, NavalControlPoint, Player
 
 
 class PretenseNameGenerator(NameGenerator):
@@ -41,6 +41,20 @@ class PretenseNameGenerator(NameGenerator):
     def pretense_trimmed_cp_name(cls, cp_name: str) -> str:
         cp_name_alnum = "".join([i for i in cp_name.lower() if i.isalnum()])
         cp_name_trimmed = cp_name_alnum.lstrip("1 2 3 4 5 6 7 8 9 0")
+        cp_name_trimmed = cp_name_trimmed.replace("ä", "a")
+        cp_name_trimmed = cp_name_trimmed.replace("ö", "o")
+        cp_name_trimmed = cp_name_trimmed.replace("ø", "o")
+        return cp_name_trimmed
+
+    @classmethod
+    def pretense_trimmed_cp_name_uppercase(cls, cp_name: str) -> str:
+        cp_name_alnum = "".join(
+            [i for i in cp_name if i.isalnum() or i.isspace() or i == "-"]
+        )
+        cp_name_trimmed = cp_name_alnum.lstrip("1 2 3 4 5 6 7 8 9 0")
+        cp_name_trimmed = cp_name_trimmed.replace("Ä", "A")
+        cp_name_trimmed = cp_name_trimmed.replace("Ö", "O")
+        cp_name_trimmed = cp_name_trimmed.replace("Ø", "O")
         cp_name_trimmed = cp_name_trimmed.replace("ä", "a")
         cp_name_trimmed = cp_name_trimmed.replace("ö", "o")
         cp_name_trimmed = cp_name_trimmed.replace("ø", "o")
@@ -87,7 +101,7 @@ class PretenseFlightGroupSpawner(FlightGroupSpawner):
 
     def insert_into_pretense(self, name: str) -> None:
         cp = self.flight.departure
-        is_player = True
+        is_player = Player.BLUE
         cp_side = (
             2
             if self.flight.coalition

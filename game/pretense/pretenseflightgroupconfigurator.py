@@ -137,7 +137,7 @@ class PretenseFlightGroupConfigurator(FlightGroupConfigurator):
 
         self.group.uncontrolled = False
 
-        return FlightData(
+        flight_data = FlightData(
             package=self.flight.package,
             aircraft_type=self.flight.unit_type,
             squadron=self.flight.squadron,
@@ -161,6 +161,10 @@ class PretenseFlightGroupConfigurator(FlightGroupConfigurator):
             laser_codes=laser_codes,
         )
 
+        self.register_escort_leash()
+
+        return flight_data
+
     def setup_payloads(self) -> None:
         for unit, member in zip(self.group.units, self.flight.iter_members()):
             self.setup_payload(unit, member)
@@ -176,7 +180,18 @@ class PretenseFlightGroupConfigurator(FlightGroupConfigurator):
             )
 
         if self.game.settings.restrict_weapons_by_date:
-            loadout = loadout.degrade_for_date(self.flight.unit_type, self.game.date)
+            # Always apply target overrides for AI, only for players if setting is enabled
+            should_apply_overrides = (
+                not member.is_player
+                or self.game.settings.apply_target_overrides_to_loadouts
+            )
+            target = self.flight.package.target if should_apply_overrides else None
+            loadout = loadout.degrade_for_date(
+                self.flight.unit_type,
+                self.game.date,
+                self.flight.squadron.coalition.faction,
+                target,
+            )
 
         for pylon_number, weapon in loadout.pylons.items():
             if weapon is None:

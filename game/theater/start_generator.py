@@ -13,10 +13,18 @@ from game import Game
 from game.factions.faction import Faction
 from game.naming import namegen
 from game.scenery_group import SceneryGroup
-from game.theater import PointWithHeading, PresetLocation, NavalControlPoint
+from game.theater import (
+    PointWithHeading,
+    PresetLocation,
+    NavalControlPoint,
+    EssexCarrier,
+)
+from game.theater.exactsite import generate_exact_site
+from game.theater.controlpoint import warn_if_motorpool_inside_capture_zone
 from game.theater.theatergroundobject import (
     BuildingGroundObject,
     IadsBuildingGroundObject,
+    MotorpoolGroundObject,
 )
 from game.utils import Heading, escape_string_for_lua
 from game.version import VERSION
@@ -27,6 +35,7 @@ from . import (
     Fob,
     OffMapSpawn,
 )
+from .player import Player
 from .theatergroup import (
     IadsGroundGroup,
     IadsRole,
@@ -71,6 +80,7 @@ class ModSettings:
     ea6b_prowler: bool = False
     e7a_wedgetail: bool = False
     f4bc_phantom: bool = False
+    f4e_expanded_weapons: bool = False
     f9f_panther: bool = False
     f15d_baz: bool = False
     f_15_idf: bool = False
@@ -83,6 +93,7 @@ class ModSettings:
     f104_starfighter: bool = False
     f105_thunderchief: bool = False
     f106_deltadart: bool = False
+    f111c: bool = False
     hercules: bool = False
     irondome: bool = False
     oh_6: bool = False
@@ -90,13 +101,20 @@ class ModSettings:
     uh_60l: bool = False
     jas39_gripen: bool = False
     sk_60: bool = False
+    mam: bool = False
     mirage_3: bool = False
     super_etendard: bool = False
     su15_flagon: bool = False
     su30_flanker_h: bool = False
+    su35s_flanker_m: bool = False
     su57_felon: bool = False
+    tornado_adv: bool = False
     frenchpack: bool = False
     high_digit_sams: bool = False
+    #: The Ultimate Compilation is a different mod, not a newer HDS: it renames
+    #: units the original still uses, so the two cannot be installed together and
+    #: the wizard does not let both be selected.
+    high_digit_sams_ultimate: bool = False
     ov10a_bronco: bool = False
     spanishnavypack: bool = False
     swedishmilitaryassetspack: bool = False
@@ -104,10 +122,13 @@ class ModSettings:
     SWPack: bool = False
     vietnamwarvessels: bool = False
     chinesemilitaryassetspack: bool = False
+    iranmilitaryassetspack: bool = False
     russianmilitaryassetspack: bool = False
     usamilitaryassetspack: bool = False
+    ukmilitaryassetspack: bool = False
     ukrainemilitaryassetspack: bool = False
     mig31bm_foxhound: bool = False
+    VSN_F35: bool = False
 
 
 class GameGenerator:
@@ -120,6 +141,7 @@ class GameGenerator:
         settings: Settings,
         generator_settings: GeneratorSettings,
         mod_settings: ModSettings,
+        campaign_name: Optional[str] = None,
     ) -> None:
         self.player = player
         self.enemy = enemy
@@ -127,6 +149,7 @@ class GameGenerator:
         self.air_wing_config = air_wing_config
         self.settings = settings
         self.generator_settings = generator_settings
+        self.campaign_name = campaign_name
         self.player.apply_mod_settings(mod_settings)
         self.enemy.apply_mod_settings(mod_settings)
 
@@ -145,18 +168,19 @@ class GameGenerator:
                 settings=self.settings,
                 player_budget=self.generator_settings.player_budget,
                 enemy_budget=self.generator_settings.enemy_budget,
+                campaign_name=self.campaign_name,
             )
 
             GroundObjectGenerator(game, self.generator_settings).generate()
         game.settings.version = VERSION
         return game
 
-    def should_remove_carrier(self, player: bool) -> bool:
-        faction = self.player if player else self.enemy
+    def should_remove_carrier(self, player: Player) -> bool:
+        faction = self.player if player.is_blue else self.enemy
         return self.generator_settings.no_carrier or not faction.carriers
 
-    def should_remove_lha(self, player: bool) -> bool:
-        faction = self.player if player else self.enemy
+    def should_remove_lha(self, player: Player) -> bool:
+        faction = self.player if player.is_blue else self.enemy
         return self.generator_settings.no_lha or not [
             x for x in faction.carriers if x.unit_class == UnitClass.HELICOPTER_CARRIER
         ]
@@ -167,11 +191,14 @@ class GameGenerator:
         # Remove carrier and lha, invert situation if needed
         for cp in self.theater.controlpoints:
             if self.generator_settings.inverted:
-                cp.starts_blue = cp.captured_invert
+                if not cp.starting_coalition.is_neutral:
+                    cp.starting_coalition = (
+                        Player.RED if not cp.captured_invert else Player.BLUE
+                    )
 
-            if cp.is_carrier and self.should_remove_carrier(cp.starts_blue):
+            if cp.is_carrier and self.should_remove_carrier(cp.starting_coalition):
                 to_remove.append(cp)
-            elif cp.is_lha and self.should_remove_lha(cp.starts_blue):
+            elif cp.is_lha and self.should_remove_lha(cp.starting_coalition):
                 to_remove.append(cp)
 
         # do remove
@@ -223,11 +250,13 @@ class ControlPointGroundObjectGenerator:
         self.control_point.connected_objectives.append(ground_object)
 
     def generate_navy(self) -> None:
+        if self.control_point.captured.is_neutral:
+            return
         skip_player_navy = self.generator_settings.no_player_navy
-        if self.control_point.captured and skip_player_navy:
+        if self.control_point.captured.is_blue and skip_player_navy:
             return
         skip_enemy_navy = self.generator_settings.no_enemy_navy
-        if not self.control_point.captured and skip_enemy_navy:
+        if self.control_point.captured.is_red and skip_enemy_navy:
             return
         for position in self.control_point.preset_locations.ships:
             unit_group = self.armed_forces.random_group_for_task(GroupTask.NAVY)
@@ -296,7 +325,9 @@ class GenericCarrierGroundObjectGenerator(ControlPointGroundObjectGenerator):
             if go.category in ["CARRIER", "LHA"]
         ][0]
         groups = [
-            g for g in carrier_go.groups if "Carrier" in g.name or "LHA" in g.name
+            g
+            for g in carrier_go.groups
+            if "carrier" in g.name.lower() or "lha" in g.name.lower()
         ]
         return groups[0].units[0]
 
@@ -319,6 +350,7 @@ class CarrierGroundObjectGenerator(GenericCarrierGroundObjectGenerator):
             logging.error(f"{self.faction_name} has no access to AircraftCarrier")
             return False
 
+        self.transform_to_essex_if_needed(unit_group)
         self.generate_ground_object_from_group(
             unit_group,
             PresetLocation(
@@ -330,6 +362,25 @@ class CarrierGroundObjectGenerator(GenericCarrierGroundObjectGenerator):
         )
         self.apply_carrier_config()
         return True
+
+    def transform_to_essex_if_needed(self, unit_group: ForceGroup) -> None:
+        classes = [u.unit_class for u in unit_group.units]
+        if any([c for c in classes if c == UnitClass.HELICOPTER_CARRIER]) and not any(
+            [c for c in classes if c == UnitClass.AIRCRAFT_CARRIER]
+        ):
+            self.game.theater.controlpoints.remove(self.control_point)
+            sqdrns = self.control_point.squadrons
+            self.control_point = EssexCarrier(
+                self.control_point.name,
+                self.control_point.position,
+                self.game.theater,
+                self.control_point.starting_coalition,
+            )
+            self.control_point.finish_init(self.game)
+            self.game.theater.controlpoints.append(self.control_point)
+            for sqdrn in sqdrns:
+                if sqdrn.aircraft.lha_capable:
+                    sqdrn.location = self.control_point
 
 
 class LhaGroundObjectGenerator(GenericCarrierGroundObjectGenerator):
@@ -389,6 +440,7 @@ class AirbaseGroundObjectGenerator(ControlPointGroundObjectGenerator):
         self.generate_offshore_strike_targets()
         self.generate_factories()
         self.generate_ammunition_depots()
+        self.generate_motorpools()
         self.generate_missile_sites()
         self.generate_coastal_sites()
 
@@ -444,6 +496,8 @@ class AirbaseGroundObjectGenerator(ControlPointGroundObjectGenerator):
         aa_tasking.insert(0, GroupTask.LORAD)
         for position in presets.long_range_sams:
             self.generate_aa_at(position, aa_tasking)
+        for exact_site in presets.exact_air_defenses:
+            generate_exact_site(self, exact_site)
 
     def generate_ewrs(self) -> None:
         for position in self.control_point.preset_locations.ewrs:
@@ -473,6 +527,19 @@ class AirbaseGroundObjectGenerator(ControlPointGroundObjectGenerator):
     def generate_ammunition_depots(self) -> None:
         for position in self.control_point.preset_locations.ammunition_depots:
             self.generate_building_at(GroupTask.AMMO, position)
+
+    def generate_motorpools(self) -> None:
+        if not self.game.settings.motorpool_enabled:
+            return
+        for location in self.control_point.preset_locations.motorpools:
+            # Codename like every other TGO (JAGUAR, ...); the "motorpool" category
+            # label already identifies what it is.
+            name = namegen.random_objective_name()
+            warn_if_motorpool_inside_capture_zone(name, location, self.control_point)
+            tgo = MotorpoolGroundObject(
+                name, location, self.control_point, GroupTask.MOTORPOOL
+            )
+            self.control_point.connected_objectives.append(tgo)
 
     def generate_factories(self) -> None:
         for position in self.control_point.preset_locations.factories:
@@ -586,14 +653,24 @@ class FobGroundObjectGenerator(AirbaseGroundObjectGenerator):
         return False
 
     def generate_fob(self) -> None:
-        self.generate_building_at(
-            GroupTask.FOB,
-            PresetLocation(
-                self.control_point.name,
-                self.control_point.position,
-                self.control_point.heading,
-            ),
-        )
+        if self.control_point.is_invisible:
+            self.generate_building_at(
+                GroupTask.INVISIBLE_FOB,
+                PresetLocation(
+                    self.control_point.name,
+                    self.control_point.position,
+                    self.control_point.heading,
+                ),
+            )
+        else:
+            self.generate_building_at(
+                GroupTask.FOB,
+                PresetLocation(
+                    self.control_point.name,
+                    self.control_point.position,
+                    self.control_point.heading,
+                ),
+            )
 
 
 class GroundObjectGenerator:

@@ -13,6 +13,7 @@
     "MiG-21bis Fishbed-N",
     "MiG-23ML Flogger-G",
     "MiG-25PD Foxbat-E",
+    "MIG-29-FULCRUM",
     "MiG-29A Fulcrum-A",
     "Mirage-F1EQ",
     "SA 342M Gazelle",
@@ -67,7 +68,6 @@
     "Corvette 1124.4 Grish"
   ],
   "air_defense_units": [
-    "SAM P19 \"Flat Face\" SR (SA-2/3)",
     "EWR 1L13",
     "SAM SA-8 Osa \"Gecko\" TEL",
     "SA-9 Strela",

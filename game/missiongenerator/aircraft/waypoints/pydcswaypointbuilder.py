@@ -23,6 +23,15 @@ TARGET_WAYPOINTS = (
     FlightWaypointType.TARGET_SHIP,
 )
 
+# Waypoints whose generated .miz name is matched as a structural identifier downstream --
+# CTLD air-assault split (landingzone.py: name == "DROPOFFZONE"), EW jamming placement and
+# formation join/split (aircraftgenerator.py / missiongenerator.py: name in {"JOIN", "SPLIT",
+# "RACETRACK START", "RACETRACK END"}). A player rename must NOT reach the .miz for these or
+# that logic silently breaks, so they keep their canonical name regardless of custom_name.
+STRUCTURAL_WAYPOINT_NAMES = frozenset(
+    {"JOIN", "SPLIT", "RACETRACK START", "RACETRACK END", "DROPOFFZONE"}
+)
+
 
 class PydcsWaypointBuilder:
     def __init__(
@@ -43,7 +52,21 @@ class PydcsWaypointBuilder:
         self.mission_data = mission_data
 
     def dcs_name_for_waypoint(self) -> str:
-        return self.waypoint.name
+        # Structural waypoints are matched by name downstream; never let a rename reach the
+        # .miz for them (see STRUCTURAL_WAYPOINT_NAMES). The UI still allows the edit, but it
+        # is a harmless no-op in the cockpit for these.
+        if self.waypoint.name in STRUCTURAL_WAYPOINT_NAMES:
+            return self.waypoint.name
+        # Prefer the player's rename; otherwise the terse auto .miz name. NB the CDU
+        # fallback is `name`, not `pretty_name` (the list/kneeboard fallback) — by design.
+        #
+        # Flight-agnostic by design: AI flights are unaffected by a player's rename
+        # because a rename is written only to the player's own flight-plan waypoints
+        # (FlightWaypoint.apply_name_edit), and the player-only waypoint types a rename
+        # usually targets (target/divert/bullseye) are filtered out for AI flights
+        # upstream in WaypointGenerator.create_waypoints (only_for_player, client_count).
+        # See test_divert_and_bullseye_waypoints_are_player_only.
+        return self.waypoint.custom_name or self.waypoint.name
 
     def build(self) -> MovingPoint:
         waypoint = self.group.add_waypoint(
@@ -164,12 +187,17 @@ class PydcsWaypointBuilder:
         settings = self.flight.coalition.game.settings
         ecm_required = settings.plugin_option("ewrj.ecm_required")
         for unit, member in zip(self.group.units, self.flight.iter_members()):
-            has_jammer = member.loadout.has_weapon_of_type(WeaponType.JAMMER)
-            built_in_jammer = self.flight.squadron.aircraft.has_built_in_ecm
+            has_jammer = member.loadout.has_weapon_of_type(
+                WeaponType.JAMMER
+            ) or member.loadout.has_weapon_of_type(WeaponType.OFFENSIVE_JAMMER)
+            built_in_jammer = (
+                self.flight.squadron.aircraft.has_built_in_ecm
+                or self.flight.squadron.aircraft.has_built_in_jamming
+            )
             if ecm_required and not (has_jammer or built_in_jammer):
                 continue
             if not member.is_player:
-                script_content = f'{action}Djamming("{unit.name}")'
+                script_content = f'{action}IAdefjamming("{unit.name}")'
                 jamming_script = RunScript(script_content)
                 waypoint.tasks.append(jamming_script)
 
@@ -178,8 +206,8 @@ class PydcsWaypointBuilder:
         settings = self.flight.coalition.game.settings
         ecm_required = settings.plugin_option("ewrj.ecm_required")
         for unit, member in zip(self.group.units, self.flight.iter_members()):
-            has_jammer = member.loadout.has_weapon_of_type(WeaponType.JAMMER)
-            built_in_jammer = self.flight.squadron.aircraft.has_built_in_ecm
+            has_jammer = member.loadout.has_weapon_of_type(WeaponType.OFFENSIVE_JAMMER)
+            built_in_jammer = self.flight.squadron.aircraft.has_built_in_jamming
             if ecm_required and not (has_jammer or built_in_jammer):
                 continue
             if not member.is_player:

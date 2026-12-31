@@ -18,6 +18,7 @@ from dcs.unittype import FlyingType
 from game import Game
 from game.ato.flight import Flight
 from game.ato.flightroster import FlightRoster
+from game.ato.flightmember import apply_default_player_laser_code
 from game.ato.loadouts import Loadout
 from game.ato.package import Package
 from game.ato.starttype import StartType
@@ -78,7 +79,11 @@ class QFlightCreator(QDialog):
         layout.addLayout(QLabeledWidget("Squadron:", self.squadron_selector))
 
         self.divert = QArrivalAirfieldSelector(
-            [cp for cp in game.theater.controlpoints if cp.captured == is_ownfor],
+            [
+                cp
+                for cp in game.theater.controlpoints
+                if cp.captured.is_blue == is_ownfor and not cp.captured.is_neutral
+            ],
             self.aircraft_selector.currentData(),
             "None",
         )
@@ -174,7 +179,7 @@ class QFlightCreator(QDialog):
             return "You must select an aircraft type."
         if squadron is None:
             return "You must select a squadron."
-        if divert is not None and not divert.captured:
+        if divert is not None and divert.captured != squadron.player:
             return f"{divert.name} is not owned by your coalition."
         available = squadron.untasked_aircraft
         if not available:
@@ -214,10 +219,9 @@ class QFlightCreator(QDialog):
         )
 
         for member in flight.iter_members():
-            if member.is_player:
-                member.assign_tgp_laser_code(
-                    self.game.laser_code_registry.alloc_laser_code()
-                )
+            apply_default_player_laser_code(
+                member, self.game.settings, self.game.laser_code_registry
+            )
             member.loadout = self.current_loadout()
 
         # noinspection PyUnresolvedReferences

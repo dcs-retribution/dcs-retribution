@@ -5,7 +5,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
-from PySide6.QtCore import QSettings, Qt, Signal
+from PySide6.QtCore import QSettings, Qt, QTimer, Signal
 from PySide6.QtGui import QCloseEvent, QIcon, QAction, QGuiApplication, QActionGroup
 from PySide6.QtWidgets import (
     QApplication,
@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 
 import qt_ui.uiconstants as CONST
 from game import Game, VERSION, persistency, Migrator
+from game.ato import Flight
 from game.debriefing import Debriefing
 from game.game import TurnState
 from game.layout import LAYOUTS
@@ -27,6 +28,7 @@ from game.pretense.pretensemissiongenerator import PretenseMissionGenerator
 from game.server import EventStream, GameContext
 from game.server.dependencies import QtCallbacks, QtContext
 from game.theater import ControlPoint, MissionTarget, TheaterGroundObject
+from game.theater.controlpoint import motorpools_inside_capture_zone
 from qt_ui import liberation_install
 from qt_ui.dialogs import Dialog
 from qt_ui.models import GameModel
@@ -56,6 +58,7 @@ class QLiberationWindow(QMainWindow):
     new_package_signal = Signal(MissionTarget)
     tgo_info_signal = Signal(TheaterGroundObject)
     control_point_info_signal = Signal(ControlPoint)
+    select_flight_signal = Signal(Flight)
 
     def __init__(self, game: Game | None, ui_flags: UiFlags) -> None:
         super().__init__()
@@ -72,11 +75,13 @@ class QLiberationWindow(QMainWindow):
         )
         self.tgo_info_signal.connect(self.open_tgo_info_dialog)
         self.control_point_info_signal.connect(self.open_control_point_info_dialog)
+        self.select_flight_signal.connect(self.on_select_flight)
         QtContext.set_callbacks(
             QtCallbacks(
                 lambda target: self.new_package_signal.emit(target),
                 lambda tgo: self.tgo_info_signal.emit(tgo),
                 lambda cp: self.control_point_info_signal.emit(cp),
+                lambda flight: self.select_flight_signal.emit(flight),
             )
         )
         Dialog.set_game(self.game_model)
@@ -358,6 +363,7 @@ class QLiberationWindow(QMainWindow):
         if file is not None and file[0] != "":
             game = persistency.load_game(file[0])
             game = self.migrate_game(game, file[0])
+            self._warn_motorpool_capture_zone(game)
             GameUpdateSignal.get_instance().game_loaded.emit(game)
 
             self.updateWindowTitle(file[0])
@@ -415,19 +421,47 @@ class QLiberationWindow(QMainWindow):
 
     def updateWindowTitle(self, save_path: Optional[str] = None) -> None:
         """
-        to DCS Retribution - vX.X.X - file_name
+        Window title format: DCS Retribution - vX.X.X - campaign_name - file_name
+        Campaign name is shown if a game is loaded and has a campaign_name.
+        File name is appended only if save_path is provided.
         """
         window_title = f"DCS Retribution - v{VERSION}"
-        if save_path:  # appending the file name to title as it is updated
+
+        if self.game and self.game.campaign_name:
+            window_title += f" - {self.game.campaign_name}"
+
+        if save_path:
             file_name = save_path.split("/")[-1].rsplit(".", 1)[0]
-            window_title = f"{window_title} - {file_name}"
+            window_title += f" - {file_name}"
+
         self.setWindowTitle(window_title)
 
     def onGameGenerated(self, game: Game):
-        self.updateWindowTitle()
         logging.info("On Game generated")
         self.game = game
+        self._warn_motorpool_capture_zone(game)
+        self.updateWindowTitle()
         GameUpdateSignal.get_instance().game_loaded.emit(self.game)
+
+    def _warn_motorpool_capture_zone(self, game: Optional[Game]) -> None:
+        if game is None or not game.settings.motorpool_enabled:
+            return
+        violations = motorpools_inside_capture_zone(game.theater.controlpoints)
+        if not violations:
+            return
+        # Defer so the modal lands on top of the main window rather than racing
+        # window setup during the startup auto-load.
+        QTimer.singleShot(
+            0,
+            lambda: QMessageBox.warning(
+                self,
+                "Motorpool placement problem",
+                "These motorpools are inside their control point's 3 km capture "
+                "zone, so their parked reserve vehicles will block base capture. "
+                "Move each Garage_A marker outside the capture radius:\n\n"
+                + "\n".join(str(v) for v in violations),
+            ),
+        )
 
     def onEndGame(self, state: TurnState):
         if state == TurnState.CONTINUE:
@@ -538,6 +572,10 @@ class QLiberationWindow(QMainWindow):
             "ingax01",
             "M-Chimiste",
             "tmz42",
+            "Drexyl",
+            "Druss99",
+            "Biggus22",
+            "StillClock1",
         ]
         text = (
             "<h3>DCS Retribution " + VERSION + "</h3>" + "<b>Source code : </b>"
@@ -579,6 +617,11 @@ class QLiberationWindow(QMainWindow):
 
     def showSettingsDialog(self) -> None:
         self.dialog = QSettingsWindow(self.game)
+        # Re-sync transfer visibility when settings are successfully applied so
+        # RED rows appear/disappear as enable_enemy_buy_sell changes.
+        self.dialog.settings_applied.connect(
+            self.game_model.transfer_model.sync_game_and_visibility
+        )
         self.dialog.show()
 
     def showStatsDialog(self):
@@ -608,6 +651,9 @@ class QLiberationWindow(QMainWindow):
     def open_control_point_info_dialog(self, cp: ControlPoint) -> None:
         self._cp_dialog = QBaseMenu2(None, cp, self.game_model)
         self._cp_dialog.show()
+
+    def on_select_flight(self, flight: Flight) -> None:
+        self.ato_panel.select_flight_on_map(flight)
 
     def _qsettings(self) -> QSettings:
         return QSettings("DCS Retribution", "Qt UI")

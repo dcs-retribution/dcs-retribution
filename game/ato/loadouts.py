@@ -4,17 +4,19 @@ import copy
 import datetime
 import logging
 from collections.abc import Iterable
-from typing import Iterator, Optional, TYPE_CHECKING, Type, Dict
+from typing import Iterator, Optional, TYPE_CHECKING, Type, Dict, Any
 
 from dcs.unittype import FlyingType
 
+from game.ato.flighttype import FlightType
 from game.data.weapons import Pylon, Weapon, WeaponType
 from game.dcs.aircrafttype import AircraftType
-from .flighttype import FlightType
-from ..persistency import prefer_liberation_payloads
+from game.factions.faction import Faction
+from game.persistency import prefer_liberation_payloads
 
 if TYPE_CHECKING:
     from .flight import Flight
+    from game.theater import MissionTarget
 
 
 class Loadout:
@@ -24,6 +26,7 @@ class Loadout:
         pylons: Dict[int, Optional[Weapon]],
         date: Optional[datetime.date],
         is_custom: bool = False,
+        pylon_settings: Optional[Dict[int, Dict[str, Any]]] = None,
     ) -> None:
         self.name = name
         # We clear unused pylon entries on initialization, but UI actions can still
@@ -33,13 +36,43 @@ class Loadout:
         }
         self.date = date
         self.is_custom = is_custom
+        # Store weapon settings per pylon (pylon_number -> settings_dict)
+        self.pylon_settings: Dict[int, Dict[str, Any]] = pylon_settings or {}
+
+    def __setstate__(self, state: Dict[str, Any]) -> None:
+        """Handle loading from old save files that don't have pylon_settings."""
+        # Ensure pylon_settings exists for backwards compatibility
+        if "pylon_settings" not in state:
+            state["pylon_settings"] = {}
+        # Drop weapons that no longer exist (e.g. removed by a mod update), since
+        # they can't be equipped.
+        pylons = state.get("pylons", {})
+        for number, weapon in list(pylons.items()):
+            if weapon is not None and not weapon.is_known:
+                logging.warning(
+                    f"Removing unknown weapon {weapon.clsid} from pylon {number} of "
+                    f"loadout {state.get('name')}"
+                )
+                del pylons[number]
+                state["pylon_settings"].pop(number, None)
+        self.__dict__.update(state)
 
     def derive_custom(self, name: str) -> Loadout:
-        return Loadout(name, self.pylons, self.date, is_custom=True)
+        return Loadout(
+            name,
+            self.pylons,
+            self.date,
+            is_custom=True,
+            pylon_settings=self.pylon_settings.copy(),
+        )
 
     def clone(self) -> Loadout:
         return Loadout(
-            self.name, dict(self.pylons), copy.deepcopy(self.date), self.is_custom
+            self.name,
+            dict(self.pylons),
+            copy.deepcopy(self.date),
+            self.is_custom,
+            copy.deepcopy(self.pylon_settings),
         )
 
     def has_weapon_of_type(self, weapon_type: WeaponType) -> bool:
@@ -53,6 +86,7 @@ class Loadout:
         weapon: Weapon,
         pylon: Pylon,
         date: datetime.date,
+        faction: Faction,
         skip_types: Optional[Iterable[WeaponType]] = None,
     ) -> Optional[Weapon]:
         if skip_types is None:
@@ -60,41 +94,68 @@ class Loadout:
         for fallback in weapon.fallbacks:
             if not pylon.can_equip(fallback):
                 continue
-            if not fallback.available_on(date):
+            if not fallback.available_on(date, faction):
                 continue
             if fallback.weapon_group.type in skip_types:
                 continue
             return fallback
         return None
 
-    def degrade_for_date(self, unit_type: AircraftType, date: datetime.date) -> Loadout:
+    def degrade_for_date(
+        self,
+        unit_type: AircraftType,
+        date: datetime.date,
+        faction: Faction,
+        target: Optional["MissionTarget"] = None,
+    ) -> Loadout:
         if self.date is not None and self.date <= date:
-            return Loadout(self.name, self.pylons, self.date, self.is_custom)
+            return Loadout(
+                self.name,
+                self.pylons,
+                self.date,
+                self.is_custom,
+                pylon_settings=self.pylon_settings.copy(),
+            )
 
         new_pylons = dict(self.pylons)
+        new_settings = self.pylon_settings.copy()
         for pylon_number, weapon in self.pylons.items():
             if weapon is None:
                 del new_pylons[pylon_number]
+                new_settings.pop(pylon_number, None)
                 continue
-            if not weapon.available_on(date):
+            if not weapon.available_on(date, faction):
                 pylon = Pylon.for_aircraft(unit_type, pylon_number)
-                fallback = self._fallback_for(weapon, pylon, date)
+                fallback = self._fallback_for(weapon, pylon, date, faction)
                 if fallback is None:
                     del new_pylons[pylon_number]
+                    new_settings.pop(pylon_number, None)
                 else:
                     new_pylons[pylon_number] = fallback
-        loadout = Loadout(self.name, new_pylons, date, self.is_custom)
+                    new_settings.pop(pylon_number, None)
+        loadout = Loadout(
+            self.name,
+            new_pylons,
+            date,
+            self.is_custom,
+            pylon_settings=new_settings,
+        )
         # If this is not a custom loadout, we should replace any LGBs with iron bombs if
         # the loadout lost its TGP.
         #
         # If the loadout was chosen explicitly by the user, assume they know what
         # they're doing. They may be coordinating buddy-lase.
         if not loadout.is_custom:
-            loadout.replace_lgbs_if_no_tgp(unit_type, date)
+            loadout.replace_lgbs_if_no_tgp(unit_type, date, faction)
+
+        # Apply target-based weapon settings to the degraded loadout if a target is provided
+        if target is not None:
+            loadout.apply_target_overrides(target)
+
         return loadout
 
     def replace_lgbs_if_no_tgp(
-        self, unit_type: AircraftType, date: datetime.date
+        self, unit_type: AircraftType, date: datetime.date, faction: Faction
     ) -> None:
         if self.has_weapon_of_type(WeaponType.TGP):
             return
@@ -107,13 +168,36 @@ class Loadout:
             if weapon is not None and weapon.weapon_group.type is WeaponType.LGB:
                 pylon = Pylon.for_aircraft(unit_type, pylon_number)
                 fallback = self._fallback_for(
-                    weapon, pylon, date, skip_types={WeaponType.LGB}
+                    weapon, pylon, date, faction, skip_types={WeaponType.LGB}
                 )
                 if fallback is None:
                     del new_pylons[pylon_number]
+                    self.pylon_settings.pop(pylon_number, None)
                 else:
                     new_pylons[pylon_number] = fallback
+                    self.pylon_settings.pop(pylon_number, None)
         self.pylons = new_pylons
+
+    def apply_target_overrides(self, target: "MissionTarget") -> None:
+        """Apply target-based weapon setting overrides to this loadout.
+
+        This applies weapon-specific settings defined in the weapon YAML files
+        for the given target type to all weapons in this loadout.
+        """
+        # Convert loadout to pydcs payload format for reuse of adjust_payload_for_target
+        payload = [
+            (pylon_num, {"clsid": weapon.clsid, "settings": {}})
+            for pylon_num, weapon in self.pylons.items()
+            if weapon is not None
+        ]
+
+        # Use the existing method to apply target-based settings
+        adjusted_payload = self.adjust_payload_for_target(payload, target)
+
+        # Extract the updated settings and apply them to our loadout
+        for pylon_number, pylon_data in adjusted_payload:
+            if "settings" in pylon_data and pylon_data["settings"]:
+                self.pylon_settings[pylon_number] = pylon_data["settings"]
 
     @classmethod
     def iter_for(cls, flight: Flight) -> Iterator[Loadout]:
@@ -142,6 +226,9 @@ class Loadout:
                     name,
                     {p["num"]: Weapon.with_clsid(p["CLSID"]) for p in pylons.values()},
                     date=None,
+                    pylon_settings={
+                        p["num"]: p.get("settings", {}) for p in pylons.values()
+                    },
                 )
             except KeyError:
                 # invalid loadout
@@ -150,6 +237,12 @@ class Loadout:
     @staticmethod
     def valid_payload(pylons: Dict[int, Dict[str, str]]) -> bool:
         for p in pylons.values():
+            # An empty pylon is a pylon carrying nothing, not an unknown store.
+            # Treating it as invalid threw away whole payloads: the Tornado IDS
+            # "STRIKE" fit leaves stations 5-8 free, so the aircraft was planned
+            # with no loadout at all rather than with its GBU-16s.
+            if not p["CLSID"]:
+                continue
             if Weapon.with_clsid(p["CLSID"]) is None:
                 return False
         return True
@@ -221,12 +314,15 @@ class Loadout:
     @classmethod
     def default_for(cls, flight: Flight) -> Loadout:
         return cls.default_for_task_and_aircraft(
-            flight.flight_type, flight.unit_type.dcs_unit_type
+            flight.flight_type, flight.unit_type.dcs_unit_type, flight.package.target
         )
 
     @classmethod
     def default_for_task_and_aircraft(
-        cls, task: FlightType, dcs_unit_type: Type[FlyingType]
+        cls,
+        task: FlightType,
+        dcs_unit_type: Type[FlyingType],
+        target: Optional[MissionTarget] = None,
     ) -> Loadout:
         # Iterate through each possible payload type for a given aircraft.
         # Some aircraft have custom loadouts that in aren't the standard set.
@@ -236,6 +332,8 @@ class Loadout:
             dcs_unit_type.load_payloads()
             payload = dcs_unit_type.loadout_by_name(name)
             if payload is not None:
+                if target:
+                    payload = cls.adjust_payload_for_target(payload, target)
                 pylons = {i: {"CLSID": d["clsid"]} for i, d in payload}
                 if not cls.valid_payload(pylons):
                     aircraft = dcs_unit_type.id
@@ -246,6 +344,7 @@ class Loadout:
                     name,
                     {i: Weapon.with_clsid(d["clsid"]) for i, d in payload},
                     date=None,
+                    pylon_settings={i: d.get("settings", {}) for i, d in payload},
                 )
 
         # TODO: Try group.load_task_default_loadout(loadout_for_task)
@@ -254,3 +353,57 @@ class Loadout:
     @classmethod
     def empty_loadout(cls) -> Loadout:
         return Loadout("Empty", {}, date=None)
+
+    @classmethod
+    def adjust_payload_for_target(cls, payload: Any, target: MissionTarget) -> Any:
+        """
+        Apply target-based weapon settings overrides to a raw pydcs payload.
+
+        This checks each weapon in the payload for target-specific settings overrides
+        defined in the weapon YAML files and applies them.
+
+        Args:
+            payload: Raw pydcs payload (dict-like with pylon data containing clsid and settings)
+            target: The mission target containing type information
+
+        Returns:
+            The payload with adjusted weapon settings, or the original if no adjustments apply
+        """
+        if not target:
+            return payload
+
+        from game.theater import TheaterGroundObject
+        from game.transfers import Convoy
+
+        targets: tuple[Any, ...] = ()
+        unit: Any
+        if isinstance(target, Convoy):
+            for unit in target.units:
+                if unit.dcs_unit_type and unit.dcs_unit_type.id:
+                    targets += (unit.dcs_unit_type.id,)
+        elif isinstance(target, TheaterGroundObject):
+            for unit in target.units:
+                if unit.type and unit.type.id:
+                    targets += (unit.type.id,)
+
+        if not targets:
+            return payload
+
+        adjusted_payload = copy.deepcopy(payload)
+
+        # payload is a list of (pylon_number, pylon_data) tuples
+        for pylon_number, pylon_data in adjusted_payload:
+            clsid = pylon_data.get("clsid")
+            if not clsid:
+                continue
+
+            weapon = Weapon.with_clsid(clsid)
+            if weapon is None:
+                continue
+
+            # Get target-based overrides from the weapon definition
+            target_overrides = weapon.get_target_overrides(targets)
+            if target_overrides:
+                pylon_data["settings"] = target_overrides
+
+        return adjusted_payload

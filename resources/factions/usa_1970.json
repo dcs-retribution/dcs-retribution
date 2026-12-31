@@ -13,12 +13,15 @@
     "F-4E Phantom II",
     "F-4E-45MC Phantom II",
     "F-5E Tiger II",
+    "F-100D Super Sabre",
+    "F-111C Aardvark",
     "A-4E Skyhawk",
+    "A-6E Intruder",
     "OV-10A Bronco",
-    "C-101CC Aviojet",
     "B-52H Stratofortress",
     "C-47 Skytrain",
     "C-130",
+    "C-130J-30",
     "C-130J-30 Super Hercules",
     "OH-6A Cayuse",
     "UH-1H Iroquois",
@@ -31,8 +34,7 @@
     "F-8E Crusader",
     "O-1E Bird Dog",
     "RA-5C Vigilante",
-    "SH-2F Seasprite",
-    "HH-2D Seasprite"
+    "SH-2F Seasprite"
   ],
   "awacs": [
     "E-2C Hawkeye"
@@ -63,7 +65,7 @@
   ],
   "naval_units": [
     "FFG Oliver Hazard Perry",
-    "CVA-31 Bon Homme Richard",
+    "[VWV] CVA-31 Bon Homme Richard",
     "CV-59 Forrestal",
     "USS Allen M. Sumner (DD-692)",
     "USS Fletcher FRAM II Destroyer",
@@ -72,7 +74,7 @@
     "USS The Sullivans (DD-537)"
   ],
   "air_defense_units": [
-    "SAM Hawk SR (AN/MPQ-50)",
+    "EWR AN/FPS-117 Radar",
     "M163 Vulcan Air Defense System",
     "M48 Chaparral"
   ],

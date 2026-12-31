@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import itertools
 import math
 import operator
 from collections.abc import Iterable, Iterator
@@ -16,10 +17,12 @@ from game.theater import (
     OffMapSpawn,
     ParkingType,
     NavalControlPoint,
+    Player,
 )
 from game.theater.theatergroundobject import (
     BuildingGroundObject,
     IadsGroundObject,
+    MotorpoolGroundObject,
     NavalGroundObject,
     IadsBuildingGroundObject,
 )
@@ -35,7 +38,7 @@ MissionTargetType = TypeVar("MissionTargetType", bound=MissionTarget)
 class ObjectiveFinder:
     """Identifies potential objectives for the mission planner."""
 
-    def __init__(self, game: Game, is_player: bool) -> None:
+    def __init__(self, game: Game, is_player: Player) -> None:
         self.game = game
         self.is_player = is_player
 
@@ -134,6 +137,44 @@ class ObjectiveFinder:
         for target, _range in targets:
             yield target
 
+    def motorpool_targets(self) -> dict[MotorpoolGroundObject, int]:
+        """Maps each enemy motorpool depot worth striking this turn to its
+        projected unit count.
+
+        A motorpool is a target only when it will actually render reserve armor,
+        so membership is gated on the per-TGO shared-cap projection plus the
+        motorpool being enabled with a positive spawn cap. Unlike
+        :meth:`strike_targets`, ``is_dead`` is intentionally *not* used: the
+        motorpool's groups are repopulated each mission *after* planning runs, so
+        ``is_dead`` (which reads ``alive_unit_count``) reflects a stale render
+        while the reserve pool is the current source of truth.
+
+        The projection is computed once per control point and carried in the
+        result so the rest of the planning pass (flight sizing, precondition
+        checks) reuses the same counts instead of recomputing them per proposal.
+
+        Targets are sorted by proximity to friendly control points, matching the
+        behavior of :meth:`strike_targets`.
+        """
+        settings = self.game.settings
+        if not settings.motorpool_enabled or settings.motorpool_spawn_cap <= 0:
+            return {}
+        from game.missiongenerator.motorpoolpopulator import (
+            motorpools_at,
+            projected_motorpool_counts,
+        )
+
+        cap = settings.motorpool_spawn_cap
+        candidates: dict[MotorpoolGroundObject, int] = {}
+        for enemy_cp in self.enemy_control_points():
+            motorpools = motorpools_at(enemy_cp)
+            projected_counts = projected_motorpool_counts(motorpools, cap)
+            for motorpool in motorpools:
+                count = projected_counts.get(motorpool.id, 0)
+                if count > 0:
+                    candidates[motorpool] = count
+        return {t: candidates[t] for t in self._targets_by_range(candidates)}
+
     def front_lines(self) -> Iterator[FrontLine]:
         """Iterates over all active front lines in the theater."""
         yield from self.game.theater.conflicts()
@@ -154,9 +195,9 @@ class ObjectiveFinder:
             airfields_in_proximity = self.closest_airfields_to(cp)
             airbase_threat_range = self.game.settings.airbase_threat_range
             if (
-                not self.is_player
+                self.is_player.is_red
                 and randint(1, 100)
-                > self.game.settings.opfor_autoplanner_aggressiveness
+                < self.game.settings.opfor_autoplanner_aggressiveness
             ):
                 # Chance that the airfield threat range will be evaluated as zero,
                 # causing the OPFOR autoplanner to plan offensively
@@ -216,7 +257,7 @@ class ObjectiveFinder:
 
     def farthest_friendly_control_point(self) -> ControlPoint:
         """Finds the friendly control point that is farthest from any threats."""
-        threat_zones = self.game.threat_zone_for(not self.is_player)
+        threat_zones = self.game.threat_zone_for(self.is_player.opponent)
 
         farthest = None
         max_distance = meters(0)
@@ -234,7 +275,7 @@ class ObjectiveFinder:
 
     def closest_friendly_control_point(self) -> ControlPoint:
         """Finds the friendly control point that is closest to any threats."""
-        threat_zones = self.game.threat_zone_for(not self.is_player)
+        threat_zones = self.game.threat_zone_for(self.is_player.opponent)
 
         closest = None
         min_distance = meters(math.inf)
@@ -258,14 +299,37 @@ class ObjectiveFinder:
         return (
             c
             for c in self.game.theater.controlpoints
-            if not c.is_friendly(self.is_player)
+            if not c.is_friendly(self.is_player) and c.captured != Player.NEUTRAL
         )
 
     def prioritized_points(self) -> list[ControlPoint]:
         prioritized = []
         capturable_later = []
         isolated = []
-        for cp in self.game.theater.control_points_for(not self.is_player):
+        for cp in self.game.theater.control_points_for(self.is_player.opponent):
+            if cp.is_isolated:
+                isolated.append(cp)
+                continue
+            if cp.has_active_frontline:
+                prioritized.append(cp)
+            else:
+                capturable_later.append(cp)
+        prioritized.extend(self._targets_by_range(capturable_later))
+        prioritized.extend(self._targets_by_range(isolated))
+        return prioritized
+
+    def air_assault_targets(self) -> list[ControlPoint]:
+        """Returns control points suitable for air assault missions, including neutral bases."""
+        prioritized = []
+        capturable_later = []
+        isolated = []
+
+        combined_control_points = itertools.chain(
+            self.game.theater.control_points_for(self.is_player.opponent),
+            self.game.theater.control_points_for(Player.NEUTRAL),
+        )
+
+        for cp in combined_control_points:
             if cp.is_isolated:
                 isolated.append(cp)
                 continue

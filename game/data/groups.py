@@ -47,6 +47,7 @@ class GroupTask(Enum):
     # GROUND FORCES
     BASE_DEFENSE = ("BaseDefense", GroupRole.GROUND_FORCE)
     FRONT_LINE = ("FrontLine", GroupRole.GROUND_FORCE)
+    MOTORPOOL = ("Motorpool", GroupRole.GROUND_FORCE)
 
     # DEFENSES
     COASTAL = ("Coastal", GroupRole.DEFENSES)
@@ -60,6 +61,7 @@ class GroupTask(Enum):
     FARP = ("Farp", GroupRole.BUILDING)
     FOB = ("FOB", GroupRole.BUILDING)
     FUEL = ("Fuel", GroupRole.BUILDING)
+    INVISIBLE_FOB = ("InvisibleFOB", GroupRole.BUILDING)
     OFFSHORE_STRIKE_TARGET = ("OffShoreStrikeTarget", GroupRole.BUILDING)
     OIL = ("Oil", GroupRole.BUILDING)
 

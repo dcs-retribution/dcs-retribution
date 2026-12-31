@@ -8,6 +8,8 @@
   ],
   "aircrafts": [
     "C-130",
+    "C-130J-30",
+    "C-130J-30 Super Hercules",
     "Mirage 2000-5",
     "Mirage 2000C",
     "Mirage-F1B",
@@ -66,7 +68,7 @@
   ],
   "missiles": [],
   "air_defense_units": [
-    "SAM Hawk SR (AN/MPQ-50)"
+    "EWR AN/FPS-117 Radar"
   ],
   "requirements": {},
   "carrier_names": [],

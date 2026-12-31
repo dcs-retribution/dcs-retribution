@@ -16,6 +16,7 @@
     "B-1B Lancer",
     "B-52H Stratofortress",
     "C-130",
+    "C-130J-30",
     "C-130J-30 Super Hercules",
     "C-17A",
     "CH-47D",
@@ -23,6 +24,7 @@
     "CH-53E",
     "F-117A Nighthawk",
     "F-14B Tomcat",
+    "F-14B(U) Tomcat",
     "F-15C Eagle",
     "F-15E Strike Eagle (AI)",
     "F-15E Strike Eagle (Suite 4+)",
@@ -42,7 +44,8 @@
     "SH-60B Seahawk",
     "UH-1H Iroquois",
     "UH-60A",
-    "UH-60L"
+    "UH-60L",
+    "MH-60L DAP"
   ],
   "awacs": [
     "E-2C Hawkeye",

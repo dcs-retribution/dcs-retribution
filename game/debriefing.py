@@ -4,11 +4,13 @@ import itertools
 import logging
 from collections import defaultdict
 from dataclasses import dataclass, field
+from functools import cached_property
 from typing import (
     Any,
     Dict,
     Iterator,
     List,
+    Optional,
     TYPE_CHECKING,
     Union,
 )
@@ -16,7 +18,7 @@ from uuid import UUID
 
 from game.dcs.aircrafttype import AircraftType
 from game.dcs.groundunittype import GroundUnitType
-from game.theater import Airfield, ControlPoint
+from game.theater import Airfield, ControlPoint, Player
 
 if TYPE_CHECKING:
     from game import Game
@@ -45,9 +47,9 @@ class AirLosses:
     def losses(self) -> Iterator[FlyingUnit]:
         return itertools.chain(self.player, self.enemy)
 
-    def by_type(self, player: bool) -> Dict[AircraftType, int]:
+    def by_type(self, player: Player) -> Dict[AircraftType, int]:
         losses_by_type: Dict[AircraftType, int] = defaultdict(int)
-        losses = self.player if player else self.enemy
+        losses = self.player if player.is_blue else self.enemy
         for loss in losses:
             losses_by_type[loss.flight.unit_type] += 1
         return losses_by_type
@@ -64,6 +66,9 @@ class AirLosses:
 class GroundLosses:
     player_front_line: List[FrontLineUnit] = field(default_factory=list)
     enemy_front_line: List[FrontLineUnit] = field(default_factory=list)
+
+    player_motorpool: List[FrontLineUnit] = field(default_factory=list)
+    enemy_motorpool: List[FrontLineUnit] = field(default_factory=list)
 
     player_convoy: List[ConvoyUnit] = field(default_factory=list)
     enemy_convoy: List[ConvoyUnit] = field(default_factory=list)
@@ -87,7 +92,22 @@ class GroundLosses:
 @dataclass(frozen=True)
 class BaseCaptureEvent:
     control_point: ControlPoint
-    captured_by_player: bool
+    captured_by_player: Player
+
+
+@dataclass(frozen=True)
+class SideLossCounts:
+    aircraft: int
+    front_line: int
+    motorpool: int
+    convoy: int
+    cargo_ships: int
+    airlift_cargo: int
+    ground_objects: int
+    scenery: int
+    bases_captured: int
+    bases_lost: int
+    runways_destroyed: int
 
 
 @dataclass(frozen=True)
@@ -129,10 +149,10 @@ class StateData:
         # inefficient and results in duplication as the logic DCS uses to trigger the various
         # event types is not clear and may change over time.
         killed_units = clean_unit_list(
-            data["unit_lost_events"]
-            + data["kill_events"]
-            + data["crash_events"]
-            + data["dead_events"]
+            data.get("unit_lost_events", [])
+            + data.get("kill_events", [])
+            + data.get("crash_events", [])
+            + data.get("dead_events", [])
         )
         for unit in killed_units:  # organize killed units into aircraft vs ground
             if unit_map.flight(unit) is not None:
@@ -141,11 +161,11 @@ class StateData:
                 killed_ground_units.append(unit)
 
         return cls(
-            mission_ended=data["mission_ended"],
+            mission_ended=data.get("mission_ended", False),
             killed_aircraft=killed_aircraft,
             killed_ground_units=killed_ground_units,
-            destroyed_statics=data["destroyed_objects_positions"],
-            base_capture_events=data["base_capture_events"],
+            destroyed_statics=data.get("destroyed_objects_positions", []),
+            base_capture_events=data.get("base_capture_events", []),
         )
 
 
@@ -166,7 +186,7 @@ class Debriefing:
 
     def merge_simulation_results(self, results: SimulationResults) -> None:
         for air_loss in results.air_losses:
-            if air_loss.flight.squadron.player:
+            if air_loss.flight.squadron.player.is_blue:
                 self.air_losses.player.append(air_loss)
             else:
                 self.air_losses.enemy.append(air_loss)
@@ -175,6 +195,11 @@ class Debriefing:
     def front_line_losses(self) -> Iterator[FrontLineUnit]:
         yield from self.ground_losses.player_front_line
         yield from self.ground_losses.enemy_front_line
+
+    @property
+    def motorpool_losses(self) -> Iterator[FrontLineUnit]:
+        yield from self.ground_losses.player_motorpool
+        yield from self.ground_losses.enemy_motorpool
 
     @property
     def convoy_losses(self) -> Iterator[ConvoyUnit]:
@@ -206,12 +231,22 @@ class Debriefing:
         yield from self.ground_losses.player_airfields
         yield from self.ground_losses.enemy_airfields
 
-    def casualty_count(self, control_point: ControlPoint) -> int:
-        return len([x for x in self.front_line_losses if x.origin == control_point])
+    @cached_property
+    def _casualties_by_origin(self) -> Dict[ControlPoint, int]:
+        # commit_front_line_battle_impact() calls casualty_count() twice per
+        # front-line pair; computing this once avoids re-scanning every
+        # front-line loss on each call (O(pairs x losses), thousands per mission).
+        counts: Dict[ControlPoint, int] = defaultdict(int)
+        for loss in self.front_line_losses:
+            counts[loss.origin] += 1
+        return counts
 
-    def front_line_losses_by_type(self, player: bool) -> dict[GroundUnitType, int]:
+    def casualty_count(self, control_point: ControlPoint) -> int:
+        return self._casualties_by_origin.get(control_point, 0)
+
+    def front_line_losses_by_type(self, player: Player) -> dict[GroundUnitType, int]:
         losses_by_type: dict[GroundUnitType, int] = defaultdict(int)
-        if player:
+        if player.is_blue:
             losses = self.ground_losses.player_front_line
         else:
             losses = self.ground_losses.enemy_front_line
@@ -219,9 +254,19 @@ class Debriefing:
             losses_by_type[loss.unit_type] += 1
         return losses_by_type
 
-    def convoy_losses_by_type(self, player: bool) -> dict[GroundUnitType, int]:
+    def motorpool_losses_by_type(self, player: Player) -> dict[GroundUnitType, int]:
         losses_by_type: dict[GroundUnitType, int] = defaultdict(int)
-        if player:
+        if player.is_blue:
+            losses = self.ground_losses.player_motorpool
+        else:
+            losses = self.ground_losses.enemy_motorpool
+        for loss in losses:
+            losses_by_type[loss.unit_type] += 1
+        return losses_by_type
+
+    def convoy_losses_by_type(self, player: Player) -> dict[GroundUnitType, int]:
+        losses_by_type: dict[GroundUnitType, int] = defaultdict(int)
+        if player.is_blue:
             losses = self.ground_losses.player_convoy
         else:
             losses = self.ground_losses.enemy_convoy
@@ -229,9 +274,9 @@ class Debriefing:
             losses_by_type[loss.unit_type] += 1
         return losses_by_type
 
-    def cargo_ship_losses_by_type(self, player: bool) -> dict[GroundUnitType, int]:
+    def cargo_ship_losses_by_type(self, player: Player) -> dict[GroundUnitType, int]:
         losses_by_type: dict[GroundUnitType, int] = defaultdict(int)
-        if player:
+        if player.is_blue:
             ships = self.ground_losses.player_cargo_ships
         else:
             ships = self.ground_losses.enemy_cargo_ships
@@ -240,9 +285,9 @@ class Debriefing:
                 losses_by_type[unit_type] += count
         return losses_by_type
 
-    def airlift_losses_by_type(self, player: bool) -> dict[GroundUnitType, int]:
+    def airlift_losses_by_type(self, player: Player) -> dict[GroundUnitType, int]:
         losses_by_type: dict[GroundUnitType, int] = defaultdict(int)
-        if player:
+        if player.is_blue:
             losses = self.ground_losses.player_airlifts
         else:
             losses = self.ground_losses.enemy_airlifts
@@ -251,9 +296,9 @@ class Debriefing:
                 losses_by_type[unit_type] += 1
         return losses_by_type
 
-    def ground_object_losses_by_type(self, player: bool) -> Dict[str, int]:
+    def ground_object_losses_by_type(self, player: Player) -> Dict[str, int]:
         losses_by_type: Dict[str, int] = defaultdict(int)
-        if player:
+        if player.is_blue:
             losses = self.ground_losses.player_ground_objects
         else:
             losses = self.ground_losses.enemy_ground_objects
@@ -261,15 +306,59 @@ class Debriefing:
             losses_by_type[loss.theater_unit.type.id] += 1
         return losses_by_type
 
-    def scenery_losses_by_type(self, player: bool) -> Dict[str, int]:
+    def scenery_losses_by_type(self, player: Player) -> Dict[str, int]:
         losses_by_type: Dict[str, int] = defaultdict(int)
-        if player:
+        if player.is_blue:
             losses = self.ground_losses.player_scenery
         else:
             losses = self.ground_losses.enemy_scenery
         for loss in losses:
             losses_by_type[loss.trigger_zone.name] += 1
         return losses_by_type
+
+    def loss_counts(self, player: Player) -> SideLossCounts:
+        gl = self.ground_losses
+        if player.is_blue:
+            air = self.air_losses.player
+            front_line = gl.player_front_line
+            motorpool = gl.player_motorpool
+            convoy = gl.player_convoy
+            cargo_ships = gl.player_cargo_ships
+            airlifts = gl.player_airlifts
+            ground_objects = gl.player_ground_objects
+            scenery = gl.player_scenery
+            airfields = gl.player_airfields
+        else:
+            air = self.air_losses.enemy
+            front_line = gl.enemy_front_line
+            motorpool = gl.enemy_motorpool
+            convoy = gl.enemy_convoy
+            cargo_ships = gl.enemy_cargo_ships
+            airlifts = gl.enemy_airlifts
+            ground_objects = gl.enemy_ground_objects
+            scenery = gl.enemy_scenery
+            airfields = gl.enemy_airfields
+        return SideLossCounts(
+            aircraft=len(air),
+            front_line=len(front_line),
+            motorpool=len(motorpool),
+            convoy=len(convoy),
+            cargo_ships=len(cargo_ships),
+            airlift_cargo=sum(len(loss.cargo) for loss in airlifts),
+            ground_objects=len(ground_objects),
+            scenery=len(scenery),
+            bases_captured=sum(
+                1
+                for capture in self.base_captures
+                if capture.captured_by_player == player
+            ),
+            bases_lost=sum(
+                1
+                for capture in self.base_captures
+                if capture.captured_by_player == player.opponent
+            ),
+            runways_destroyed=len(airfields),
+        )
 
     def dead_aircraft(self) -> AirLosses:
         player_losses = []
@@ -279,7 +368,7 @@ class Debriefing:
             if aircraft is None:
                 logging.error(f"Could not find Flight matching {unit_name}")
                 continue
-            if aircraft.flight.departure.captured:
+            if aircraft.flight.departure.captured.is_blue:
                 player_losses.append(aircraft)
             else:
                 enemy_losses.append(aircraft)
@@ -287,18 +376,27 @@ class Debriefing:
 
     def dead_ground_units(self) -> GroundLosses:
         losses = GroundLosses()
+        untracked: List[str] = []
         for unit_name in self.state_data.killed_ground_units:
             front_line_unit = self.unit_map.front_line_unit(unit_name)
             if front_line_unit is not None:
-                if front_line_unit.origin.captured:
+                if front_line_unit.origin.captured.is_blue:
                     losses.player_front_line.append(front_line_unit)
                 else:
                     losses.enemy_front_line.append(front_line_unit)
                 continue
 
+            motorpool_unit = self.unit_map.motorpool_unit(unit_name)
+            if motorpool_unit is not None:
+                if motorpool_unit.origin.captured.is_blue:
+                    losses.player_motorpool.append(motorpool_unit)
+                else:
+                    losses.enemy_motorpool.append(motorpool_unit)
+                continue
+
             convoy_unit = self.unit_map.convoy_unit(unit_name)
             if convoy_unit is not None:
-                if convoy_unit.convoy.player_owned:
+                if convoy_unit.convoy.player_owned.is_blue:
                     losses.player_convoy.append(convoy_unit)
                 else:
                     losses.enemy_convoy.append(convoy_unit)
@@ -306,7 +404,7 @@ class Debriefing:
 
             cargo_ship = self.unit_map.cargo_ship(unit_name)
             if cargo_ship is not None:
-                if cargo_ship.player_owned:
+                if cargo_ship.player_owned.is_blue:
                     losses.player_cargo_ships.append(cargo_ship)
                 else:
                     losses.enemy_cargo_ships.append(cargo_ship)
@@ -314,7 +412,9 @@ class Debriefing:
 
             ground_object = self.unit_map.theater_units(unit_name)
             if ground_object is not None:
-                if ground_object.theater_unit.ground_object.is_friendly(to_player=True):
+                if ground_object.theater_unit.ground_object.is_friendly(
+                    to_player=Player.BLUE
+                ):
                     losses.player_ground_objects.append(ground_object)
                 else:
                     losses.enemy_ground_objects.append(ground_object)
@@ -323,7 +423,9 @@ class Debriefing:
             scenery_object = self.unit_map.scenery_object(unit_name)
             # Try appending object to the name, because we do this for building statics.
             if scenery_object is not None:
-                if scenery_object.ground_unit.ground_object.is_friendly(to_player=True):
+                if scenery_object.ground_unit.ground_object.is_friendly(
+                    to_player=Player.BLUE
+                ):
                     losses.player_scenery.append(scenery_object)
                 else:
                     losses.enemy_scenery.append(scenery_object)
@@ -331,25 +433,31 @@ class Debriefing:
 
             airfield = self.unit_map.airfield(unit_name)
             if airfield is not None:
-                if airfield.captured:
+                if airfield.captured.is_blue:
                     losses.player_airfields.append(airfield)
-                else:
+                elif airfield.captured.is_red:
                     losses.enemy_airfields.append(airfield)
                 continue
 
-            # Only logging as debug because we don't currently track infantry
-            # deaths, so we expect to see quite a few unclaimed dead ground
-            # units. We should start tracking those and covert this to a
-            # warning.
+            # We don't track infantry or map/scenery objects, so a mission can
+            # end with thousands of these unclaimed deaths. Collect them and log
+            # one summary instead of a line each: per-unit logging here floods
+            # the handlers (a file stat + flush per line, plus the log-window UI
+            # hook) and froze the debrief for ~20s on busy missions.
+            untracked.append(unit_name)
+
+        if untracked:
             logging.debug(
-                f"Death of untracked ground unit {unit_name} will "
-                "have no effect. This may be normal behavior."
+                "%d untracked ground unit deaths had no effect (untracked "
+                "infantry or map/scenery objects). First few: %s",
+                len(untracked),
+                ", ".join(untracked[:10]),
             )
 
         for unit_name in self.state_data.killed_aircraft:
             airlift_unit = self.unit_map.airlift_unit(unit_name)
             if airlift_unit is not None:
-                if airlift_unit.transfer.player:
+                if airlift_unit.transfer.player.is_blue:
                     losses.player_airlifts.append(airlift_unit)
                 else:
                     losses.enemy_airlifts.append(airlift_unit)
@@ -377,8 +485,10 @@ class Debriefing:
                 # Captured base is not a part of the campaign. This happens when neutral
                 # bases are near the conflict. Nothing to do.
                 continue
-
-            captured_by_player = int(new_owner_id_str) == blue_coalition_id
+            if int(new_owner_id_str) == blue_coalition_id:
+                captured_by_player = Player.BLUE
+            else:
+                captured_by_player = Player.RED
             if control_point.is_friendly(to_player=captured_by_player):
                 # Base is currently friendly to the new owner. Was captured and
                 # recaptured in the same mission. Nothing to do.

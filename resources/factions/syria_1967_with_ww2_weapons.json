@@ -49,7 +49,7 @@
     "Corvette 1124.4 Grish"
   ],
   "air_defense_units": [
-    "SAM P19 \"Flat Face\" SR (SA-2/3)",
+    "EWR 1L13",
     "ZSU-57-2 'Sparka'",
     "AAA ZU-23 Closed Emplacement",
     "ZU-23 on Ural-375",
@@ -60,5 +60,10 @@
   "requirements": {
     "WW2 Asset Pack": "https://www.digitalcombatsimulator.com/en/products/other/wwii_assets_pack/"
   },
-  "doctrine": "coldwar"
+  "doctrine": "coldwar",
+  "weapons_introduction_year_overrides": {
+    "R-3R - AAM, radar guided": 1980,
+    "R-60 x 2": 1980,
+    "R-60": 1980
+  }
 }

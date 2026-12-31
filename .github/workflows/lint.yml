@@ -1,6 +1,12 @@
 name: Python lint
 
-on: workflow_call
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: Commit to check (blank = the commit that triggered the run)
+        type: string
+        default: ""
 
 jobs:
   black:
@@ -8,11 +14,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-      - uses: psf/black@stable
         with:
-          src: "."
-          options: "--check"
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install Black
+        run: python -m pip install "$(grep '^black==' requirements.txt)"
+      - name: Black
+        run: black --check .
 
   mypy:
     name: Type checking
@@ -20,7 +30,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          submodules: true
+          ref: ${{ inputs.ref }}
 
       - name: Set up Python environment
         uses: ./.github/actions/setup-liberation-python

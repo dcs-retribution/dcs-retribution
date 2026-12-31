@@ -7,12 +7,14 @@
     "en_US"
   ],
   "aircrafts": [
+    "A-6E Intruder",
     "A-10A Thunderbolt II",
     "AH-64A Apache",
     "AV-8B Harrier II Night Attack",
     "B-1B Lancer",
     "B-52H Stratofortress",
     "C-130",
+    "C-130J-30",
     "C-130J-30 Super Hercules",
     "CH-47D",
     "CH-47F Block I",
@@ -22,6 +24,7 @@
     "F-14A Tomcat (AI)",
     "F-14A Tomcat (Block 135-GR Late)",
     "F-14B Tomcat",
+    "F-14B(U) Tomcat",
     "F-15C Eagle",
     "F-15E Strike Eagle (AI)",
     "F-15E Strike Eagle (Suite 4+)",
@@ -37,7 +40,8 @@
     "SH-60B Seahawk",
     "UH-1H Iroquois",
     "UH-60A",
-    "UH-60L"
+    "UH-60L",
+    "MH-60L DAP"
   ],
   "awacs": [
     "E-2C Hawkeye",

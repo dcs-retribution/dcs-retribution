@@ -12,6 +12,7 @@ from dcs.mission import Mission
 from dcs.terrain.terrain import Terrain
 from shapely import geometry, LineString
 from shapely.geometry import MultiPolygon, Polygon
+import shapely as shp
 
 
 @dataclass(frozen=True)
@@ -27,6 +28,11 @@ class Landmap:
             raise RuntimeError("Exclusion zones not valid")
         if not self.sea_zones.is_valid:
             raise RuntimeError("Sea zones not valid")
+
+        # Generate Spatial Index using `prepare` to improve performance
+        shp.prepare(self.inclusion_zones)
+        shp.prepare(self.exclusion_zones)
+        shp.prepare(self.sea_zones)
 
     @cached_property
     def inclusion_zone_only(self) -> MultiPolygon:
@@ -47,7 +53,11 @@ def load_landmap(filename: Path) -> Optional[Landmap]:
 
 
 def poly_contains(x: float, y: float, poly: Union[MultiPolygon, Polygon]) -> bool:
-    return poly.contains(geometry.Point(x, y))
+    # shapely.contains_xy skips constructing a Point object (and shapely's per-call
+    # decorator / inspect.signature overhead) — ~5x faster than poly.contains(Point(x, y)).
+    # is_on_land / is_in_sea call this thousands of times during FLOT + ground-object
+    # generation, where it was the top hotspot in a mission-generation profile.
+    return bool(shp.contains_xy(poly, x, y))
 
 
 def to_miz(landmap: Landmap, terrain: Terrain, mission_filename: str) -> None:

@@ -12,6 +12,7 @@
     "F-4E-45MC Phantom II",
     "UH-1H Iroquois",
     "C-130",
+    "C-130J-30",
     "C-130J-30 Super Hercules"
   ],
   "awacs": [
@@ -44,7 +45,7 @@
   "naval_units": [],
   "missiles": [],
   "air_defense_units": [
-    "SAM Hawk SR (AN/MPQ-50)",
+    "EWR AN/FPS-117 Radar",
     "M163 Vulcan Air Defense System",
     "M48 Chaparral",
     "Bofors 40 mm Gun"

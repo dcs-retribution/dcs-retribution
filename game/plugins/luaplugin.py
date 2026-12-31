@@ -58,10 +58,17 @@ class PluginSettings:
 
 class LuaPluginOption(PluginSettings):
     def __init__(
-        self, identifier: str, name: str, min: Any, max: Any, value: Any
+        self,
+        identifier: str,
+        name: str,
+        min: Any,
+        max: Any,
+        value: Any,
+        choices: Optional[List[str]] = None,
     ) -> None:
         super().__init__(identifier, value)
         self.name = name
+        self.choices = choices if isinstance(value, str) else None
         if type(value) == int or type(value) == float:
             self.min, self.max = min, max
         else:
@@ -72,6 +79,7 @@ class LuaPluginOption(PluginSettings):
 class LuaPluginDefinition:
     identifier: str
     name: str
+    description: str
     present_in_ui: bool
     enabled_by_default: bool
     options: List[LuaPluginOption]
@@ -93,6 +101,7 @@ class LuaPluginDefinition:
                     min=option.get("minimumValue", 0),
                     max=option.get("maximumValue", 10000),
                     value=option.get("defaultValue"),
+                    choices=option.get("choices"),
                 )
             )
 
@@ -120,6 +129,7 @@ class LuaPluginDefinition:
         return cls(
             identifier=name,
             name=data["nameInUI"],
+            description=data.get("descriptionInUI", ""),
             present_in_ui=not data.get("skipUI", False),
             enabled_by_default=data.get("defaultValue", False),
             options=options,
@@ -137,6 +147,10 @@ class LuaPlugin(PluginSettings):
     @property
     def name(self) -> str:
         return self.definition.name
+
+    @property
+    def description(self) -> str:
+        return self.definition.description
 
     @property
     def show_in_ui(self) -> bool:
@@ -174,14 +188,18 @@ class LuaPlugin(PluginSettings):
         if self.options:
             option_decls = []
             for option in self.options:
-                value = str(option.get_value).lower()
+                raw_value = option.get_value
+                if isinstance(raw_value, str):
+                    escaped = raw_value.replace("\\", "\\\\").replace('"', '\\"')
+                    value = f'"{escaped}"'
+                else:
+                    value = str(raw_value).lower()
                 name = option.identifier
                 option_decls.append(f"    dcsRetribution.plugins.{name} = {value}")
 
             joined_options = "\n".join(option_decls)
 
-            lua = textwrap.dedent(
-                f"""\
+            lua = textwrap.dedent(f"""\
                 -- {self.identifier} plugin configuration.
 
                 if dcsRetribution then
@@ -192,8 +210,7 @@ class LuaPlugin(PluginSettings):
                     {joined_options}
                 end
 
-            """
-            )
+            """)
 
             lua_generator.inject_lua_trigger(
                 lua, f"{self.identifier} plugin configuration"

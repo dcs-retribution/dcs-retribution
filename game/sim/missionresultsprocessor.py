@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING
 
 from game.debriefing import Debriefing
 from game.ground_forces.combat_stance import CombatStance
+from game.profiling import logged_duration
 from game.theater import ControlPoint
 from .gameupdateevents import GameUpdateEvents
 from ..ato.airtaaskingorder import AirTaskingOrder
@@ -23,18 +24,36 @@ class MissionResultsProcessor:
         self.game = game
 
     def commit(self, debriefing: Debriefing, events: GameUpdateEvents) -> None:
-        logging.info("Committing mission results")
-        self.commit_air_losses(debriefing)
-        self.commit_pilot_experience()
-        self.commit_front_line_losses(debriefing)
-        self.commit_convoy_losses(debriefing)
-        self.commit_cargo_ship_losses(debriefing)
-        self.commit_airlift_losses(debriefing)
-        self.commit_ground_losses(debriefing, events)
-        self.commit_damaged_runways(debriefing)
-        self.commit_captures(debriefing, events)
-        self.commit_front_line_battle_impact(debriefing, events)
-        self.record_carcasses(debriefing)
+        with logged_duration("Committing mission results"):
+            with logged_duration("commit_air_losses"):
+                self.commit_air_losses(debriefing)
+            with logged_duration("commit_pilot_experience"):
+                self.commit_pilot_experience()
+            with logged_duration("commit_front_line_losses"):
+                self.commit_front_line_losses(debriefing)
+            with logged_duration("commit_motorpool_losses"):
+                self.commit_motorpool_losses(debriefing, events)
+            with logged_duration("commit_convoy_losses"):
+                self.commit_convoy_losses(debriefing)
+            with logged_duration("commit_cargo_ship_losses"):
+                self.commit_cargo_ship_losses(debriefing)
+            with logged_duration("commit_airlift_losses"):
+                self.commit_airlift_losses(debriefing)
+            with logged_duration("commit_ground_losses"):
+                self.commit_ground_losses(debriefing, events)
+            with logged_duration("commit_damaged_runways"):
+                self.commit_damaged_runways(debriefing)
+            # Score the front line before capturing bases: casualty_count
+            # attributes a dead front-line unit to its origin CP regardless of
+            # side, so a base's defenders (origin == that base) would be
+            # miscounted as the new owner's casualties once a capture flips
+            # ownership, turning a win into a defeat.
+            with logged_duration("commit_front_line_battle_impact"):
+                self.commit_front_line_battle_impact(debriefing, events)
+            with logged_duration("commit_captures"):
+                self.commit_captures(debriefing, events)
+            with logged_duration("record_carcasses"):
+                self.record_carcasses(debriefing)
 
     def commit_air_losses(self, debriefing: Debriefing) -> None:
         for loss in debriefing.air_losses.losses:
@@ -55,6 +74,7 @@ class MissionResultsProcessor:
 
             logging.info(f"{aircraft} destroyed from {squadron}")
             squadron.owned_aircraft -= 1
+            squadron.destroyed_aircraft += 1
 
     @staticmethod
     def _commit_pilot_experience(ato: AirTaskingOrder) -> None:
@@ -88,6 +108,26 @@ class MissionResultsProcessor:
 
             logging.info(f"{unit_type} destroyed from {control_point}")
             control_point.base.armor[unit_type] -= 1
+
+    @staticmethod
+    def commit_motorpool_losses(
+        debriefing: Debriefing, events: GameUpdateEvents
+    ) -> None:
+        for loss in debriefing.motorpool_losses:
+            unit_type = loss.unit_type
+            control_point = loss.origin
+            available = control_point.base.total_units_of_type(unit_type)
+            if available <= 0:
+                logging.error(
+                    f"Found killed motorpool {unit_type} from {control_point} but "
+                    "that base has none available."
+                )
+                continue
+            logging.info(f"Motorpool {unit_type} destroyed from {control_point}")
+            control_point.base.armor[unit_type] -= 1
+            # Refresh the motorpool projection so the depleted TGO is republished
+            # in the operation's single accumulator.
+            events.update_motorpools_at(control_point)
 
     @staticmethod
     def commit_convoy_losses(debriefing: Debriefing) -> None:
@@ -145,7 +185,7 @@ class MissionResultsProcessor:
     def commit_captures(self, debriefing: Debriefing, events: GameUpdateEvents) -> None:
         for captured in debriefing.base_captures:
             try:
-                if captured.captured_by_player:
+                if captured.captured_by_player.is_blue:
                     self.game.message(
                         f"{captured.control_point} captured!",
                         f"We took control of {captured.control_point}.",
@@ -174,7 +214,7 @@ class MissionResultsProcessor:
         self, debriefing: Debriefing, events: GameUpdateEvents
     ) -> None:
         for cp in self.game.theater.player_points():
-            enemy_cps = [e for e in cp.connected_points if not e.captured]
+            enemy_cps = [e for e in cp.connected_points if e.captured.is_red]
             for enemy_cp in enemy_cps:
                 front_line = cp.front_line_with(enemy_cp)
                 front_line.update_position()
@@ -321,7 +361,7 @@ class MissionResultsProcessor:
         settings = cp.coalition.game.settings
         factor = (
             settings.frontline_reserves_factor
-            if cp.captured
+            if cp.captured.is_blue
             else settings.frontline_reserves_factor_red
         )
 
@@ -345,7 +385,7 @@ class MissionResultsProcessor:
             1,
             (
                 settings.reserves_procurement_target
-                if source.captured
+                if source.captured.is_blue
                 else settings.reserves_procurement_target_red
             ),
         )
@@ -367,7 +407,7 @@ class MissionResultsProcessor:
         source.base.commit_losses(moved_units)
 
         # Also transfer pending deliveries.
-        for unit_type, count in source.ground_unit_orders.units.items():
+        for unit_type, count in list(source.ground_unit_orders.units.items()):
             move_count = int(count * move_factor)
             source.ground_unit_orders.sell({unit_type: move_count})
             destination.ground_unit_orders.order({unit_type: move_count})

@@ -9,6 +9,8 @@
   ],
   "aircrafts": [
     "AH-1W SuperCobra",
+    "C-130",
+    "C-130J-30",
     "C-130J-30 Super Hercules",
     "CF-188 Hornet",
     "UH-1H Iroquois"
@@ -47,7 +49,7 @@
   ],
   "missiles": [],
   "air_defense_units": [
-    "SAM Hawk SR (AN/MPQ-50)",
+    "EWR AN/FPS-117 Radar",
     "M1097 Heavy HMMWV Avenger"
   ],
   "requirements": {

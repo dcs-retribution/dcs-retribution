@@ -1,9 +1,7 @@
 from __future__ import annotations
 
-import logging
-import math
 import random
-from typing import TYPE_CHECKING, List
+from typing import TYPE_CHECKING
 
 from dcs import Point
 from dcs.action import (
@@ -11,10 +9,6 @@ from dcs.action import (
     DoScript,
     MarkToAll,
     SetFlag,
-    RemoveSceneObjects,
-    RemoveSceneObjectsMask,
-    SceneryDestructionZone,
-    Smoke,
 )
 from dcs.condition import (
     AllOfCoalitionOutsideZone,
@@ -22,7 +16,6 @@ from dcs.condition import (
     FlagIsTrue,
     PartOfCoalitionInZone,
     TimeAfter,
-    TimeSinceFlag,
 )
 from dcs.mission import Mission
 from dcs.task import Option
@@ -31,13 +24,13 @@ from dcs.terrain.syria.airports import Damascus, Khalkhalah
 from dcs.translation import String
 from dcs.triggers import Event, TriggerCondition, TriggerOnce
 from dcs.unit import Skill
-from numpy import cross, einsum, arctan2
 from shapely import MultiPolygon, Point as ShapelyPoint
 
 from game.naming import ALPHA_MILITARY
 from game.pretense.pretenseflightgroupspawner import PretenseNameGenerator
-from game.theater import Airfield
+from game.theater import Airfield, Player
 from game.theater.controlpoint import Fob, TRIGGER_RADIUS_CAPTURE, OffMapSpawn
+from game.theater.theatergroundobject import CoastalSiteGroundObject, NavalGroundObject
 
 if TYPE_CHECKING:
     from game.game import Game
@@ -119,7 +112,7 @@ class PretenseTriggerGenerator:
                     f"Could not find {airfield.airport.name} in the mission"
                 )
             cp_airport.set_coalition(
-                airfield.captured and player_coalition or enemy_coalition
+                airfield.captured.is_blue and player_coalition or enemy_coalition
             )
 
     def _set_skill(self, player_coalition: str, enemy_coalition: str) -> None:
@@ -157,7 +150,7 @@ class PretenseTriggerGenerator:
                         zone = self.mission.triggers.add_triggerzone(
                             location, radius=10, hidden=True, name="MARK"
                         )
-                        if cp.captured:
+                        if cp.captured.is_blue:
                             name = ground_object.obj_name + " [ALLY]"
                         else:
                             name = ground_object.obj_name + " [ENEMY]"
@@ -174,7 +167,7 @@ class PretenseTriggerGenerator:
         """
         for cp in self.game.theater.controlpoints:
             if isinstance(cp, self.capture_zone_types) and not cp.is_carrier:
-                if cp.captured:
+                if cp.captured.is_blue:
                     attacking_coalition = enemy_coalition
                     attack_coalition_int = 1  # 1 is the Event int for Red
                     defending_coalition = player_coalition
@@ -205,7 +198,7 @@ class PretenseTriggerGenerator:
                 )
                 capture_trigger.add_condition(FlagIsFalse(flag=flag))
                 script_string = String(
-                    f'base_capture_events[#base_capture_events + 1] = "{cp.id}||{attack_coalition_int}||{cp.full_name}"'
+                    f'base_capture_events[#base_capture_events + 1] = "{cp.id}||{attack_coalition_int}||{cp.full_name}"; dirty_state = true'
                 )
                 capture_trigger.add_action(DoScript(script_string))
                 capture_trigger.add_action(SetFlag(flag=flag))
@@ -224,7 +217,7 @@ class PretenseTriggerGenerator:
                 )
                 recapture_trigger.add_condition(FlagIsTrue(flag=flag))
                 script_string = String(
-                    f'base_capture_events[#base_capture_events + 1] = "{cp.id}||{defend_coalition_int}||{cp.full_name}"'
+                    f'base_capture_events[#base_capture_events + 1] = "{cp.id}||{defend_coalition_int}||{cp.full_name}"; dirty_state = true'
                 )
                 recapture_trigger.add_action(DoScript(script_string))
                 recapture_trigger.add_action(ClearFlag(flag=flag))
@@ -243,7 +236,7 @@ class PretenseTriggerGenerator:
             self.game.settings.pretense_carrier_zones_navmesh == "Blue navmesh"
         )
         sea_zones_landmap = self.game.coalition_for(
-            player=False
+            player=Player.RED
         ).nav_mesh.theater.landmap
         if (
             self.game.settings.pretense_controllable_carrier
@@ -251,7 +244,7 @@ class PretenseTriggerGenerator:
         ):
             navmesh_number = 0
             for navmesh_poly in self.game.coalition_for(
-                player=use_blue_navmesh
+                player=Player.BLUE if use_blue_navmesh else Player.RED
             ).nav_mesh.polys:
                 navmesh_number += 1
                 if sea_zones_landmap.sea_zones.intersects(navmesh_poly.poly):
@@ -325,7 +318,7 @@ class PretenseTriggerGenerator:
             if (
                 cp.is_fleet
                 and self.game.settings.pretense_controllable_carrier
-                and cp.captured
+                and cp.captured.is_blue
             ):
                 # Friendly carrier zones are generated above
                 continue
@@ -334,7 +327,7 @@ class PretenseTriggerGenerator:
             elif isinstance(cp, Fob) and cp.has_helipads:
                 trigger_radius = TRIGGER_RADIUS_PRETENSE_HELI
                 for helipad in list(
-                    cp.helipads + cp.helipads_quad + cp.helipads_invisible
+                    cp.helipads + cp.helipads_invisible + cp.helipads_quad
                 ):
                     if cp.position.distance_to_point(helipad) > trigger_radius:
                         trigger_radius = cp.position.distance_to_point(helipad)
@@ -355,15 +348,7 @@ class PretenseTriggerGenerator:
                     trigger_radius = int(TRIGGER_RADIUS_CAPTURE * 1.8)
                 else:
                     trigger_radius = TRIGGER_RADIUS_CAPTURE
-            cp_name = "".join(
-                [i for i in cp.name if i.isalnum() or i.isspace() or i == "-"]
-            )
-            cp_name = cp_name.replace("Ä", "A")
-            cp_name = cp_name.replace("Ö", "O")
-            cp_name = cp_name.replace("Ø", "O")
-            cp_name = cp_name.replace("ä", "a")
-            cp_name = cp_name.replace("ö", "o")
-            cp_name = cp_name.replace("ø", "o")
+            cp_name = PretenseNameGenerator.pretense_trimmed_cp_name_uppercase(cp.name)
             if not isinstance(cp, OffMapSpawn):
                 zone_color = {1: 0.0, 2: 0.0, 3: 0.0, 4: 0.15}
                 self.mission.triggers.add_triggerzone(
@@ -376,7 +361,13 @@ class PretenseTriggerGenerator:
             cp_name_trimmed = PretenseNameGenerator.pretense_trimmed_cp_name(cp.name)
             tgo_num = 0
             for tgo in cp.ground_objects:
-                if cp.is_fleet or tgo.sea_object:
+                if not cp.is_fleet and tgo.sea_object:
+                    continue
+                if not cp.is_fleet and isinstance(tgo, CoastalSiteGroundObject):
+                    continue
+                if not cp.is_fleet and isinstance(tgo, NavalGroundObject):
+                    continue
+                if not cp.is_fleet and tgo.category == "oil":
                     continue
                 tgo_num += 1
                 zone_color = {1: 1.0, 2: 1.0, 3: 1.0, 4: 0.15}
@@ -384,7 +375,7 @@ class PretenseTriggerGenerator:
                     tgo.position,
                     radius=TRIGGER_RADIUS_PRETENSE_TGO,
                     hidden=False,
-                    name=f"{cp_name_trimmed}-{tgo_num}",
+                    name=f"{cp_name}-{tgo_num}",
                     color=zone_color,
                 )
             for helipad in cp.helipads + cp.helipads_invisible + cp.helipads_quad:
@@ -393,7 +384,7 @@ class PretenseTriggerGenerator:
                     position=helipad,
                     radius=TRIGGER_RADIUS_PRETENSE_HELI,
                     hidden=False,
-                    name=f"{cp_name_trimmed}-hsp",
+                    name=f"{cp_name}-hsp",
                     color=zone_color,
                 )
                 break
@@ -410,7 +401,7 @@ class PretenseTriggerGenerator:
                     supply_position,
                     radius=TRIGGER_RADIUS_PRETENSE_TGO,
                     hidden=False,
-                    name=f"{cp_name_trimmed}-sp",
+                    name=f"{cp_name}-sp",
                     color=zone_color,
                 )
                 break

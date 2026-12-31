@@ -53,9 +53,7 @@ class NewGameWizard(QtWidgets.QWizard):
         logging.info("New Game Wizard accept")
         logging.info("======================")
 
-        campaign = self.field("selectedCampaign")
-        if campaign is None:
-            campaign = self.theater_page.campaignList.selected_campaign
+        campaign = self.theater_page.campaignList.selected_campaign
         if campaign is None:
             campaign = self.campaigns[0]
 
@@ -100,6 +98,7 @@ class NewGameWizard(QtWidgets.QWizard):
             f_16_idf=self.field("f_16_idf"),
             fa_18efg=self.field("fa_18efg"),
             fa18ef_tanker=self.field("fa18ef_tanker"),
+            f4e_expanded_weapons=self.field("f4e_expanded_weapons"),
             f22_raptor=self.field("f22_raptor"),
             f84g_thunderjet=self.field("f84g_thunderjet"),
             f100_supersabre=self.field("f100_supersabre"),
@@ -117,20 +116,28 @@ class NewGameWizard(QtWidgets.QWizard):
             sk_60=self.field("sk_60"),
             su15_flagon=self.field("su15_flagon"),
             su30_flanker_h=self.field("su30_flanker_h"),
+            su35s_flanker_m=self.field("su35s_flanker_m"),
             su57_felon=self.field("su57_felon"),
             ov10a_bronco=self.field("ov10a_bronco"),
             frenchpack=self.field("frenchpack"),
             high_digit_sams=self.field("high_digit_sams"),
+            high_digit_sams_ultimate=self.field("high_digit_sams_ultimate"),
             spanishnavypack=self.field("spanishnavypack"),
             swedishmilitaryassetspack=self.field("swedishmilitaryassetspack"),
             coldwarassets=self.field("coldwarassets"),
             SWPack=self.field("SWPack"),
             vietnamwarvessels=self.field("vietnamwarvessels"),
             chinesemilitaryassetspack=self.field("chinesemilitaryassetspack"),
+            iranmilitaryassetspack=self.field("iranmilitaryassetspack"),
             russianmilitaryassetspack=self.field("russianmilitaryassetspack"),
             usamilitaryassetspack=self.field("usamilitaryassetspack"),
+            ukmilitaryassetspack=self.field("ukmilitaryassetspack"),
             ukrainemilitaryassetspack=self.field("ukrainemilitaryassetspack"),
             mig31bm_foxhound=self.field("mig31bm_foxhound"),
+            mam=self.field("mam"),
+            tornado_adv=self.field("tornado_adv"),
+            VSN_F35=self.field("vsnf35"),
+            f111c=self.field("f111c"),
         )
 
         blue_faction = self.faction_selection_page.selected_blue_faction
@@ -153,6 +160,7 @@ class NewGameWizard(QtWidgets.QWizard):
             settings,
             generator_settings,
             mod_settings,
+            campaign_name=campaign.name,
         )
         self.generatedGame = generator.generate()
 

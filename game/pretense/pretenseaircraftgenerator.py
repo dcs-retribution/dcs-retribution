@@ -23,6 +23,7 @@ from game.data.weapons import WeaponType
 from game.dcs.aircrafttype import AircraftType
 from game.lasercodes.lasercoderegistry import LaserCodeRegistry
 from game.missiongenerator.aircraft.flightdata import FlightData
+from game.missiongenerator.countryassigner import CountryAssigner
 from game.missiongenerator.missiondata import MissionData
 from game.pretense.pretenseflightgroupconfigurator import (
     PretenseFlightGroupConfigurator,
@@ -35,6 +36,7 @@ from game.runways import RunwayData
 from game.settings import Settings
 from game.squadrons import AirWing
 from game.squadrons import Squadron
+from game.theater.player import Player
 from game.theater.controlpoint import (
     ControlPoint,
     OffMapSpawn,
@@ -73,6 +75,7 @@ class PretenseAircraftGenerator:
         ground_spawns_roadbase: dict[ControlPoint, list[Tuple[StaticGroup, Point]]],
         ground_spawns_large: dict[ControlPoint, list[Tuple[StaticGroup, Point]]],
         ground_spawns: dict[ControlPoint, list[Tuple[StaticGroup, Point]]],
+        country_assigner: CountryAssigner,
     ) -> None:
         self.mission = mission
         self.settings = settings
@@ -89,6 +92,7 @@ class PretenseAircraftGenerator:
         self.ground_spawns_roadbase = ground_spawns_roadbase
         self.ground_spawns_large = ground_spawns_large
         self.ground_spawns = ground_spawns
+        self.country_assigner = country_assigner
 
         self.ewrj_package_dict: Dict[int, List[FlyingGroup[Any]]] = {}
         self.ewrj = settings.plugins.get("ewrj")
@@ -833,7 +837,7 @@ class PretenseAircraftGenerator:
         """
         self.initialize_pretense_data_structures(cp)
 
-        is_player = True
+        is_player = Player.BLUE
         if country == cp.coalition.faction.country:
             offmap_transport_cp = self.find_pretense_cargo_plane_cp(cp)
 
@@ -868,7 +872,7 @@ class PretenseAircraftGenerator:
             coalition = (
                 self.game.coalition_for(is_player)
                 if country == self.game.coalition_for(is_player).faction.country
-                else self.game.coalition_for(False)
+                else self.game.coalition_for(Player.RED)
             )
             self.generate_pretense_aircraft_for_other_side(cp, coalition, ato)
 
@@ -881,7 +885,6 @@ class PretenseAircraftGenerator:
 
     def generate_packages(
         self,
-        country: Country,
         ato: AirTaskingOrder,
         dynamic_runways: Dict[str, RunwayData],
     ) -> None:
@@ -911,6 +914,11 @@ class PretenseAircraftGenerator:
                     logging.info(
                         f"Generating flight: {flight.unit_type} for {flight.flight_type.name}"
                     )
+                    # Spawn each flight under its squadron's own DCS country so
+                    # mixed-nation (CJTF) sides get nation-specific voiceovers /
+                    # comms (#627), matching the base AircraftGenerator. Falls
+                    # back to the faction country for unregistered squadrons.
+                    country = self.country_assigner.for_squadron(flight.squadron)
                     try:
                         group = self.create_and_configure_flight(
                             flight, country, dynamic_runways
@@ -1057,6 +1065,7 @@ class PretenseAircraftGenerator:
             and (
                 not self.need_ecm
                 or flight.any_member_has_weapon_of_type(WeaponType.JAMMER)
+                or flight.any_member_has_weapon_of_type(WeaponType.OFFENSIVE_JAMMER)
             )
         ):
             self.ewrj_package_dict[id(flight.package)].append(group)

@@ -21,11 +21,13 @@ from game.sidc import (
 )
 from game.theater.presetlocation import PresetLocation
 from .missiontarget import MissionTarget
+from .player import Player
 from ..data.groups import GroupTask
-from ..utils import Distance, Heading, meters
+from ..utils import Distance, Heading, meters, nautical_miles
 
 if TYPE_CHECKING:
     from game.ato.flighttype import FlightType
+    from game.dcs.groundunittype import GroundUnitType
     from game.threatzones import ThreatPoly
     from .theatergroup import TheaterUnit, TheaterGroup
     from .controlpoint import ControlPoint, Coalition
@@ -46,6 +48,7 @@ NAME_BY_CATEGORY = {
     "fob": "FOB",
     "fuel": "Fuel depot",
     "missile": "Missile site",
+    "motorpool": "Motorpool",
     "oil": "Oil platform",
     "power": "Power plant",
     "ship": "Ship",
@@ -89,6 +92,8 @@ class TheaterGroundObject(MissionTarget, SidcDescribable, ABC):
 
     @property
     def sidc_status(self) -> Status:
+        if self.control_point.captured.is_neutral:
+            return Status.PRESENT
         if self.is_dead:
             return Status.PRESENT_DESTROYED
         elif self.dead_units:
@@ -98,11 +103,12 @@ class TheaterGroundObject(MissionTarget, SidcDescribable, ABC):
 
     @property
     def standard_identity(self) -> StandardIdentity:
-        return (
-            StandardIdentity.FRIEND
-            if self.control_point.captured
-            else StandardIdentity.HOSTILE_FAKER
-        )
+        if self.control_point.captured.is_blue:
+            return StandardIdentity.FRIEND
+        elif self.control_point.captured.is_neutral:
+            return StandardIdentity.UNKNOWN
+        else:
+            return StandardIdentity.HOSTILE_FAKER
 
     @property
     def is_dead(self) -> bool:
@@ -154,10 +160,12 @@ class TheaterGroundObject(MissionTarget, SidcDescribable, ABC):
     def faction_color(self) -> str:
         return "BLUE" if self.control_point.captured else "RED"
 
-    def is_friendly(self, to_player: bool) -> bool:
+    def is_friendly(self, to_player: Player) -> bool:
+        if self.control_point.captured.is_neutral:
+            return False
         return self.control_point.is_friendly(to_player)
 
-    def mission_types(self, for_player: bool) -> Iterator[FlightType]:
+    def mission_types(self, for_player: Player) -> Iterator[FlightType]:
         from game.ato import FlightType
 
         if self.is_friendly(for_player):
@@ -360,7 +368,7 @@ class BuildingGroundObject(TheaterGroundObject):
 
 
 class NavalGroundObject(TheaterGroundObject, ABC):
-    def mission_types(self, for_player: bool) -> Iterator[FlightType]:
+    def mission_types(self, for_player: Player) -> Iterator[FlightType]:
         from game.ato import FlightType
 
         if not self.is_friendly(for_player):
@@ -466,7 +474,7 @@ class MissileSiteGroundObject(TheaterGroundObject):
     def should_head_to_conflict(self) -> bool:
         return True
 
-    def mission_types(self, for_player: bool) -> Iterator[FlightType]:
+    def mission_types(self, for_player: Player) -> Iterator[FlightType]:
         from game.ato import FlightType
 
         if not self.is_friendly(for_player):
@@ -507,7 +515,7 @@ class CoastalSiteGroundObject(TheaterGroundObject):
     def should_head_to_conflict(self) -> bool:
         return True
 
-    def mission_types(self, for_player: bool) -> Iterator[FlightType]:
+    def mission_types(self, for_player: Player) -> Iterator[FlightType]:
         from game.ato import FlightType
 
         if not self.is_friendly(for_player):
@@ -534,7 +542,7 @@ class IadsGroundObject(TheaterGroundObject, ABC):
             task=task,
         )
 
-    def mission_types(self, for_player: bool) -> Iterator[FlightType]:
+    def mission_types(self, for_player: Player) -> Iterator[FlightType]:
         from game.ato import FlightType
 
         if not self.is_friendly(for_player):
@@ -571,6 +579,8 @@ class SamGroundObject(IadsGroundObject):
 
     @property
     def sidc_status(self) -> Status:
+        if self.control_point.captured.is_neutral:
+            return Status.PRESENT
         if self.is_dead:
             return Status.PRESENT_DESTROYED
         elif self.dead_units:
@@ -585,7 +595,7 @@ class SamGroundObject(IadsGroundObject):
     def symbol_set_and_entity(self) -> tuple[SymbolSet, Entity]:
         return SymbolSet.LAND_UNIT, LandUnitEntity.AIR_DEFENSE
 
-    def mission_types(self, for_player: bool) -> Iterator[FlightType]:
+    def mission_types(self, for_player: Player) -> Iterator[FlightType]:
         from game.ato import FlightType
 
         if not self.is_friendly(for_player):
@@ -642,12 +652,86 @@ class VehicleGroupGroundObject(TheaterGroundObject):
     def should_head_to_conflict(self) -> bool:
         return True
 
-    def mission_types(self, for_player: bool) -> Iterator[FlightType]:
+    def mission_types(self, for_player: Player) -> Iterator[FlightType]:
         from game.ato import FlightType
 
         if not self.is_friendly(for_player):
             yield FlightType.BAI
         yield from super().mission_types(for_player)
+
+
+class MotorpoolGroundObject(TheaterGroundObject):
+    """A control point's not-deployed reserve armor, rendered as a stationary,
+    strikeable vehicle park. Its groups and projection keys are a persisted cache
+    reconciled from the current reserve slice by MotorpoolPopulator."""
+
+    def __init__(
+        self,
+        name: str,
+        location: PresetLocation,
+        control_point: ControlPoint,
+        task: Optional[GroupTask],
+    ) -> None:
+        super().__init__(
+            name=name,
+            category="motorpool",
+            location=location,
+            control_point=control_point,
+            sea_object=False,
+            task=task,
+        )
+        # group-id -> the exact GroundUnitType variant that group represents, so
+        # the renderer decrements the right base.armor key.
+        self.motorpool_unit_types: dict[int, GroundUnitType] = {}
+        # unit-id -> stable desired-projection key. Persisted with groups so an
+        # unchanged reconciliation preserves object identity and campaign IDs.
+        self.motorpool_projection_keys: dict[int, tuple[uuid.UUID, str, int]] = {}
+
+    @property
+    def symbol_set_and_entity(self) -> tuple[SymbolSet, Entity]:
+        # Maintenance-facility installation symbol: visually distinct from the
+        # armor-group symbol so the motorpool reads as a depot, not a fighting unit.
+        return (
+            SymbolSet.LAND_INSTALLATIONS,
+            LandInstallationEntity.MAINTENANCE_FACILITY,
+        )
+
+    @property
+    def capturable(self) -> bool:
+        return False
+
+    @property
+    def purchasable(self) -> bool:
+        # Not individually bought; reflects the reserve pool.
+        return False
+
+    @property
+    def should_head_to_conflict(self) -> bool:
+        # Parked/unmanned: never advances to the front.
+        return False
+
+    def mission_types(self, for_player: Player) -> Iterator[FlightType]:
+        from game.ato import FlightType
+
+        if not self.is_friendly(for_player):
+            yield FlightType.BAI
+        yield from super().mission_types(for_player)
+
+    @property
+    def sidc_status(self) -> Status:
+        # A motorpool is a live reserve projection: empty is a valid disabled or
+        # zero-reserve state, not destruction. Always render as a present depot —
+        # never damaged/destroyed.
+        # is_dead is deliberately left intact so AI target-selection, capture, and
+        # IADS logic (which read is_dead, not sidc_status) are unaffected.
+        return Status.PRESENT
+
+    def clear(self) -> None:
+        # Keep persisted projection metadata in lockstep with groups so a wiped
+        # motorpool (e.g. on capture) leaves no dangling keys behind.
+        super().clear()
+        self.motorpool_unit_types = {}
+        self.motorpool_projection_keys = {}
 
 
 class EwrGroundObject(IadsGroundObject):
@@ -690,14 +774,29 @@ class ShipGroundObject(NavalGroundObject):
             sea_object=True,
             task=GroupTask.NAVY,
         )
+        # Movement state (mirrors NavalControlPoint). Blue ownership is enforced
+        # at the API/serialization layer, not here.
+        self.target_position: Optional[Point] = None
 
     @property
     def symbol_set_and_entity(self) -> tuple[SymbolSet, Entity]:
         return SymbolSet.SEA_SURFACE, SeaSurfaceEntity.SURFACE_COMBATANT_LINE
 
+    @property
+    def moveable(self) -> bool:
+        return True
+
+    @property
+    def max_move_distance(self) -> Distance:
+        return nautical_miles(80)
+
+    def destination_in_range(self, destination: Point) -> bool:
+        distance = meters(destination.distance_to_point(self.position))
+        return distance <= self.max_move_distance
+
 
 class IadsBuildingGroundObject(BuildingGroundObject):
-    def mission_types(self, for_player: bool) -> Iterator[FlightType]:
+    def mission_types(self, for_player: Player) -> Iterator[FlightType]:
         from game.ato import FlightType
 
         if not self.is_friendly(for_player):

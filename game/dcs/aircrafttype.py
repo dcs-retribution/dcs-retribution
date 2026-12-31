@@ -17,6 +17,7 @@ from dcs.weapons_data import weapon_ids
 
 from game.ato import FlightType
 from game.data.units import UnitClass
+from game.dcs.aircraftproperties import PropertyDateGate
 from game.dcs.lasercodeconfig import LaserCodeConfig
 from game.dcs.unittype import UnitType
 from game.persistency import user_custom_weapon_injections_dir
@@ -41,6 +42,9 @@ from game.radio.channels import (
     WarthogChannelNamer,
     PhantomChannelNamer,
     KiowaChannelNamer,
+    ARC5RadioChannelAllocator,
+    ARC5ChannelNamer,
+    FulcrumChannelNamer,
 )
 from game.utils import (
     Distance,
@@ -94,6 +98,7 @@ class RadioConfig:
             return None
         allocator_type: Type[RadioChannelAllocator] = {
             "SCR-522": SCR522RadioChannelAllocator,
+            "ARC-5": ARC5RadioChannelAllocator,
             "common": CommonRadioChannelAllocator,
             "farmer": FarmerRadioChannelAllocator,
             "noop": NoOpChannelAllocator,
@@ -105,6 +110,7 @@ class RadioConfig:
     def make_namer(cls, config: dict[str, Any]) -> Type[ChannelNamer]:
         return {
             "SCR-522": SCR522ChannelNamer,
+            "ARC-5": ARC5ChannelNamer,
             "default": ChannelNamer,
             "huey": HueyChannelNamer,
             "mirage": MirageChannelNamer,
@@ -118,6 +124,7 @@ class RadioConfig:
             "a10c-ii": WarthogChannelNamer,
             "phantom": PhantomChannelNamer,
             "kiowa": KiowaChannelNamer,
+            "fulcrum": FulcrumChannelNamer,
         }[config.get("namer", "default")]
 
 
@@ -229,14 +236,24 @@ class AircraftType(UnitType[Type[FlyingType]]):
     # when no TGP is mounted on any station.
     has_built_in_target_pod: bool
 
-    # indicates if the aircraft has a built-in jammer allowing EWJamming to be used
+    # indicates if the aircraft has a built-in jammer allowing Defensive EWJamming to be used
     # without the need for a jamming pod
     has_built_in_ecm: bool
+
+    # Indicates if the aircraft has a built in jammer allowing Offensive EWJamming to be used
+    # without the need for a jamming pod
+    has_built_in_jamming: bool
 
     task_priorities: dict[FlightType, int]
     laser_code_configs: list[LaserCodeConfig]
 
     use_f15e_waypoint_names: bool
+
+    #: Date gate for era-specific payload-editor properties (e.g. the helmet-mounted
+    #: cueing selection), built from the aircraft data file's
+    #: ``date_gated_properties`` block. Empty (gates nothing) for the many airframes
+    #: that declare no block.
+    property_date_gate: PropertyDateGate = PropertyDateGate()
 
     _by_name: ClassVar[dict[str, AircraftType]] = {}
     _by_unit_type: ClassVar[dict[type[FlyingType], list[AircraftType]]] = defaultdict(
@@ -443,7 +460,11 @@ class AircraftType(UnitType[Type[FlyingType]]):
 
     @staticmethod
     def _migrator() -> Dict[str, str]:
-        return {"F-15E Strike Eagle (AI)": "F-15E Strike Eagle"}
+        return {
+            "F-15E Strike Eagle (AI)": "F-15E Strike Eagle",
+            "[CH] Tu-95MSM": "Tu-95MS Bear-H",
+            "[CH] Mi-28N AH": "Mi-28N Havoc",
+        }
 
     @classmethod
     def named(cls, name: str) -> AircraftType:
@@ -596,10 +617,14 @@ class AircraftType(UnitType[Type[FlyingType]]):
             task_priorities=task_priorities,
             has_built_in_target_pod=data.get("has_built_in_target_pod", False),
             has_built_in_ecm=data.get("has_built_in_ecm", False),
+            has_built_in_jamming=data.get("has_built_in_jamming", False),
             laser_code_configs=[
                 LaserCodeConfig.from_yaml(d) for d in data.get("laser_codes", [])
             ],
             use_f15e_waypoint_names=data.get("use_f15e_waypoint_names", False),
+            property_date_gate=PropertyDateGate.from_data(
+                data.get("date_gated_properties")
+            ),
         )
 
     @classmethod

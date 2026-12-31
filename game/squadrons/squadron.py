@@ -10,12 +10,15 @@ from typing import Optional, Sequence, TYPE_CHECKING
 from uuid import uuid4, UUID
 
 from dcs.country import Country
+from dcs.unit import Skill
 from faker import Faker
 
 from game.ato import Flight, FlightType, Package
 from game.settings import AutoAtoBehavior, Settings
 from game.theater import ParkingType
+from game.theater.player import Player
 from .pilot import Pilot, PilotStatus
+from .pilotnames import faker_for_country
 from ..db.database import Database
 from ..radio.radios import RadioFrequency
 from ..utils import meters, nautical_miles
@@ -70,6 +73,13 @@ class Squadron:
     untasked_aircraft: int = field(init=False, hash=False, compare=False, default=0)
     pending_deliveries: int = field(init=False, hash=False, compare=False, default=0)
 
+    #: Aircraft the squadron started the campaign with (set at turn 0).
+    initial_aircraft: int = field(init=False, hash=False, compare=False, default=0)
+    #: Cumulative aircraft lost in combat over the whole campaign.
+    destroyed_aircraft: int = field(init=False, hash=False, compare=False, default=0)
+    #: Cumulative aircraft purchased and delivered over the whole campaign.
+    purchased_aircraft: int = field(init=False, hash=False, compare=False, default=0)
+
     use_livery_set: bool = False  # if livery-set should be used when present
 
     def __setstate__(self, state: dict[str, Any]) -> None:
@@ -77,6 +87,14 @@ class Squadron:
             state["id"] = uuid4()
         if "use_livery_set" not in state:
             state["use_livery_set"] = len(state.get("livery_set", [])) > 0
+        if "initial_aircraft" not in state:
+            # Best-effort for campaigns started before this counter existed:
+            # approximate the starting force with the current owned count.
+            state["initial_aircraft"] = state.get("owned_aircraft", 0)
+        if "destroyed_aircraft" not in state:
+            state["destroyed_aircraft"] = 0
+        if "purchased_aircraft" not in state:
+            state["purchased_aircraft"] = 0
         self.__dict__.update(state)
 
     def __str__(self) -> str:
@@ -96,8 +114,39 @@ class Squadron:
         self._livery_pool: list[str] = []
 
     @property
-    def player(self) -> bool:
+    def player(self) -> Player:
         return self.coalition.player
+
+    @property
+    def base_skill(self) -> Skill:
+        if self.player.is_blue:
+            return Skill(self.settings.player_skill)
+        return Skill(self.settings.enemy_skill)
+
+    def pilot_skill(self, pilot: Pilot) -> Skill:
+        """The effective DCS skill the pilot flies at.
+
+        Pilots level up one skill tier every few missions flown, starting from
+        the coalition's base skill and capped at the top tier. Levelling only
+        applies when the ``ai_pilot_levelling`` setting is enabled.
+        """
+        levels = [
+            Skill.Average,
+            Skill.Good,
+            Skill.High,
+            Skill.Excellent,
+        ]
+        current_level = levels.index(self.base_skill)
+        missions_for_skill_increase = 4
+        increase = pilot.record.missions_flown // missions_for_skill_increase
+        capped_increase = min(current_level + increase, len(levels) - 1)
+
+        if self.settings.ai_pilot_levelling:
+            new_level = capped_increase
+        else:
+            new_level = current_level
+
+        return levels[new_level]
 
     def assign_to_base(self, base: ControlPoint) -> None:
         self.location = base
@@ -134,7 +183,7 @@ class Squadron:
             return self.claim_new_pilot_if_allowed()
 
         # For opfor, so player/AI option is irrelevant.
-        if not self.player:
+        if self.player != Player.BLUE:
             return self.available_pilots.pop()
 
         preference = self.settings.auto_ato_behavior
@@ -181,11 +230,15 @@ class Squadron:
         new_pilots = self.pilot_pool[:count]
         self.pilot_pool = self.pilot_pool[count:]
         count -= len(new_pilots)
+        # Resolve the squadron's faker once per batch, not once per pilot: the
+        # country/locale is fixed for a squadron's lifetime, so hundreds of
+        # identical ``faker_for_country`` lookups per campaign collapse to one.
+        faker = self.faker
         for _ in range(count):
             if random.randint(1, 100) > self.female_pilot_percentage:
-                new_pilots.append(Pilot(self.faker.name_male()))
+                new_pilots.append(Pilot(faker.name_male()))
             else:
-                new_pilots.append(Pilot(self.faker.name_female()))
+                new_pilots.append(Pilot(faker.name_female()))
         self.current_roster.extend(new_pilots)
         self.available_pilots.extend(new_pilots)
 
@@ -198,6 +251,7 @@ class Squadron:
             self.owned_aircraft = min(
                 self.max_size, self.location.unclaimed_parking(parking_type)
             )
+        self.initial_aircraft = self.owned_aircraft
 
     def end_turn(self) -> None:
         if self.destination is not None:
@@ -226,7 +280,11 @@ class Squadron:
 
     @property
     def faker(self) -> Faker:
-        return self.coalition.faker
+        # Name the squadron's pilots in their own nation's convention (the
+        # squadron flies under its own DCS country, #627), falling back to a
+        # faker built from the faction's locale list for unmapped /
+        # multinational countries. See game/squadrons/pilotnames.py.
+        return faker_for_country(self.country, self.coalition.faction.locales)
 
     def _pilots_with_status(self, status: PilotStatus) -> list[Pilot]:
         return [p for p in self.current_roster if p.status == status]
@@ -260,6 +318,14 @@ class Squadron:
     @property
     def number_of_pilots_including_inactive(self) -> int:
         return len(self.current_roster)
+
+    @property
+    def living_pilots(self) -> list[Pilot]:
+        return self._pilots_without_status(PilotStatus.Dead)
+
+    @property
+    def dead_pilots(self) -> list[Pilot]:
+        return self._pilots_with_status(PilotStatus.Dead)
 
     @property
     def _number_of_unfilled_pilot_slots(self) -> int:
@@ -372,10 +438,18 @@ class Squadron:
 
     def deliver_orders(self) -> None:
         self.cancel_overflow_orders()
+        self.purchased_aircraft += self.pending_deliveries
         self.owned_aircraft += self.pending_deliveries
         self.pending_deliveries = 0
 
     def relocate_to(self, destination: ControlPoint) -> None:
+        if not destination.is_friendly(self.coalition.player):
+            logging.warning(
+                f"Cannot relocate {self} to {destination.name} - destination is no longer friendly. "
+                f"Cancelling relocation order."
+            )
+            self.destination = None
+            return
         self.location = destination
         if self.location == self.destination:
             self.destination = None
@@ -400,6 +474,15 @@ class Squadron:
     @property
     def max_fulfillable_aircraft(self) -> int:
         return max(self.number_of_available_pilots, self.untasked_aircraft)
+
+    @property
+    def untasked_crewed_aircraft(self) -> int:
+        """Untasked aircraft that also have a free pilot to fly them — the real number
+        launchable this turn. ``untasked_aircraft`` alone can exceed the pilots on hand;
+        this caps it. Equals ``untasked_aircraft`` when pilot limits are disabled."""
+        if not self.pilot_limits_enabled:
+            return self.untasked_aircraft
+        return min(self.untasked_aircraft, self.number_of_available_pilots)
 
     @property
     def expected_size_next_turn(self) -> int:

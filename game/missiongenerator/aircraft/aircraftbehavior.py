@@ -192,7 +192,8 @@ class AircraftBehavior:
 
     @staticmethod
     def configure_eplrs(group: FlyingGroup[Any], flight: Flight) -> None:
-        if flight.unit_type.eplrs_capable:
+        eplrs_enabled = flight.coalition.game.settings.eplrs_enabled
+        if eplrs_enabled and flight.unit_type.eplrs_capable:
             group.points[0].tasks.append(EPLRS(group.id))
 
     def configure_cap(self, group: FlyingGroup[Any], flight: Flight) -> None:
@@ -306,7 +307,7 @@ class AircraftBehavior:
         )
 
     def configure_oca_strike(self, group: FlyingGroup[Any], flight: Flight) -> None:
-        self.configure_task(flight, group, CAS, [AFAC, SEAD])
+        self.configure_task(flight, group, CAS, [AFAC, SEAD, AntishipStrike])
         self.configure_behavior(
             flight,
             group,
@@ -519,16 +520,20 @@ class AircraftBehavior:
         # This method should allow for dynamic choice between tasks,
         # obviously depending on what's preferred and compatible...
 
-        if preferred_task in flight.unit_type.dcs_unit_type.tasks:
+        if (
+            preferred_task.name
+            and preferred_task in flight.unit_type.dcs_unit_type.tasks
+        ):
             group.task = preferred_task.name
             return
         if fallback_tasks:
             for task in fallback_tasks:
-                if task in flight.unit_type.dcs_unit_type.tasks:
+                if task.name and task in flight.unit_type.dcs_unit_type.tasks:
                     group.task = task.name
                     return
-        if flight.unit_type.dcs_unit_type.task_default and preferred_task == Nothing:
-            group.task = flight.unit_type.dcs_unit_type.task_default.name
+        task_default = flight.unit_type.dcs_unit_type.task_default
+        if task_default and task_default.name and preferred_task == Nothing:
+            group.task = task_default.name
             logging.warning(
                 f"{ac_type} is not capable of 'Nothing', using default task '{group.task}'"
             )
@@ -537,6 +542,7 @@ class AircraftBehavior:
             group.task = (
                 flight.unit_type.dcs_unit_type.task_default.name
                 if flight.unit_type.dcs_unit_type.task_default
+                and flight.unit_type.dcs_unit_type.task_default.name
                 else group.task  # even if this is incompatible, if it's a client we don't really care...
             )
             logging.warning(

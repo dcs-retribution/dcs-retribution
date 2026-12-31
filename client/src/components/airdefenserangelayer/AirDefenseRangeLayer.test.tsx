@@ -57,7 +57,7 @@ describe("AirDefenseRangeLayer", () => {
               detection_ranges: [20],
               dead: false,
               sidc: "",
-              task: [],
+              mobile: false,
             },
           },
         },
@@ -87,7 +87,7 @@ describe("AirDefenseRangeLayer", () => {
               detection_ranges: [20],
               dead: false,
               sidc: "",
-              task: [],
+              mobile: false,
             },
           },
         },
@@ -102,7 +102,6 @@ describe("AirDefenseRangeLayer", () => {
         },
         radius: 10,
         color: colorFor(true, false),
-        interactive: false,
       })
     );
   });
@@ -127,7 +126,7 @@ describe("AirDefenseRangeLayer", () => {
               detection_ranges: [20],
               dead: false,
               sidc: "",
-              task: [],
+              mobile: false,
             },
           },
         },
@@ -142,7 +141,6 @@ describe("AirDefenseRangeLayer", () => {
         },
         radius: 20,
         color: colorFor(true, true),
-        interactive: false,
       })
     );
   });

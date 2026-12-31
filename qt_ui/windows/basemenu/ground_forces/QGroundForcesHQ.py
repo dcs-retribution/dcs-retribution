@@ -20,5 +20,12 @@ class QGroundForcesHQ(QFrame):
     def init_ui(self):
         layout = QGridLayout()
         layout.addWidget(QArmorRecruitmentMenu(self.cp, self.game_model), 0, 0)
-        layout.addWidget(QGroundForcesStrategy(self.cp, self.game_model.game), 0, 1)
+        # Red front-line stances belong to the AI unless the OPFOR buy/sell
+        # cheat hands them to the player.
+        owner = self.cp.captured
+        game = self.game_model.game
+        if game is not None and (
+            owner.is_blue or (owner.is_red and game.settings.enable_enemy_buy_sell)
+        ):
+            layout.addWidget(QGroundForcesStrategy(self.cp, game), 0, 1)
         self.setLayout(layout)

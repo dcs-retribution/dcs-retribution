@@ -1,0 +1,46 @@
+{
+  "country": "Vietnam",
+  "name": "Viet Cong 1965",
+  "authors": "Starfire",
+  "description": "<p>Lightly armed guerrilla forces representing the Viet Cong in 1965, equipped for asymmetric warfare with minimal heavy weaponry.</p>",
+  "locales": [
+    "vi_Vn"
+  ],
+  "aircrafts": [
+    "Mi-8MTV2 Hip",
+    "MiG-17F Fresco-C"
+  ],
+  "awacs": [],
+  "tankers": [],
+  "frontline_units": [
+    "VAP VC Zil 130",
+    "VAP VC Bicycle AK",
+    "VAP VC MG Nest",
+    "VAP VC Bunker"
+  ],
+  "artillery_units": [
+    "VAP VC Type63 107mm MLRS"
+  ],
+  "logistics_units": [
+    "VAP VC Zis 150",
+    "VAP VC Bicycle"
+  ],
+  "infantry_units": [
+    "Infantry AK-74 Rus",
+    "Infantry RPG",
+    "VAP VC Bicycle Mortar"
+  ],
+  "missiles": [],
+  "preset_groups": [],
+  "naval_units": [
+    "Boat Armed Hi-speed",
+    "Boat Schnellboot type S130"
+  ],
+  "air_defense_units": [
+    "VAP VC ZiS-150 AA Type 96"
+  ],
+  "requirements": {
+    "Vietnam War Vessels (includes VAP assets)": "https://github.com/tspindler-cms/tetet-vwv/releases"
+  },
+  "doctrine": "coldwar"
+}

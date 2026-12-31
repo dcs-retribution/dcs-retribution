@@ -38,7 +38,16 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime
 from functools import singledispatchmethod
-from typing import Generic, Iterator, List, Optional, Sequence, TYPE_CHECKING, TypeVar
+from typing import (
+    Any,
+    Generic,
+    Iterator,
+    List,
+    Optional,
+    Sequence,
+    TYPE_CHECKING,
+    TypeVar,
+)
 
 from dcs.mapping import Point
 
@@ -50,7 +59,14 @@ from game.dcs.aircrafttype import AircraftType
 from game.dcs.groundunittype import GroundUnitType
 from game.naming import namegen
 from game.procurement import AircraftProcurementRequest
-from game.theater import ControlPoint, MissionTarget, ParkingType, Carrier, Airfield
+from game.theater import (
+    ControlPoint,
+    MissionTarget,
+    ParkingType,
+    Carrier,
+    Airfield,
+    Player,
+)
 from game.theater.transitnetwork import (
     TransitConnection,
     TransitNetwork,
@@ -59,8 +75,52 @@ from game.utils import meters, nautical_miles
 
 if TYPE_CHECKING:
     from game import Game
+    from game.sim import GameUpdateEvents
     from game.squadrons import Squadron
-    from game.theater import Coalition
+    from game.theater import Coalition, TheaterGroundObject
+
+
+def create_transfer(
+    game_model: Any,
+    origin: ControlPoint,
+    destination: ControlPoint,
+    units: dict[GroundUnitType, int],
+    now: datetime,
+    request_airlift: bool = False,
+) -> TransferOrder:
+    """Create and register a transfer through the normal model pathway."""
+    transfer = TransferOrder(
+        origin=origin,
+        destination=destination,
+        units=units,
+        player=origin.captured,
+        # request_airflift is the persisted (pickled) field name.
+        request_airflift=request_airlift,
+    )
+    game_model.transfer_model.new_transfer(transfer, now)
+    return transfer
+
+
+def submit_transfer(
+    game_model: Any,
+    origin: ControlPoint,
+    destination: ControlPoint,
+    selected_units: dict[GroundUnitType, int],
+    now: datetime,
+    request_airlift: bool = False,
+) -> TransferOrder:
+    """Submit dialog selections through the normal transfer creation pathway."""
+    units = {unit_type: count for unit_type, count in selected_units.items() if count}
+    for unit_type, count in units.items():
+        logging.info(f"Transferring {count} {unit_type} from {origin} to {destination}")
+    return create_transfer(
+        game_model,
+        origin,
+        destination,
+        units,
+        now,
+        request_airlift=request_airlift,
+    )
 
 
 class Transport:
@@ -91,11 +151,13 @@ class TransferOrder:
     #: stops and can switch transport modes before reaching their destination.
     position: ControlPoint = field(init=False)
 
-    #: True if the transfer order belongs to the player.
-    player: bool = field(init=False)
-
     #: The units being transferred.
     units: dict[GroundUnitType, int]
+
+    #: The coalition that owns this transfer. This is the sole ownership authority;
+    #: it is set at construction time and never derived from mutable control-point
+    #: state.
+    player: Player
 
     transport: Optional[Transport] = field(default=None)
 
@@ -106,12 +168,11 @@ class TransferOrder:
         count = self.size
         origin = self.origin.name
         destination = self.destination.name
-        description = "Transfer" if self.player else "Enemy transfer"
+        description = "Transfer" if self.player.is_blue else "Enemy transfer"
         return f"{description} of {count} units from {origin} to {destination}"
 
     def __post_init__(self) -> None:
         self.position = self.origin
-        self.player = self.origin.is_friendly(to_player=True)
 
     @property
     def description(self) -> str:
@@ -144,6 +205,13 @@ class TransferOrder:
         return self.destination == self.position or not self.size
 
     def disband_at(self, location: ControlPoint) -> None:
+        if not location.is_friendly(self.player):
+            logging.info(
+                f"Cannot disband units at {location}: it is not friendly to "
+                f"{self.player}. Units were destroyed during transfer."
+            )
+            self.kill_all()
+            return
         logging.info(f"Units halting at {location}.")
         location.base.commission_units(self.units)
         self.units.clear()
@@ -239,7 +307,7 @@ class Airlift(Transport):
 
     @property
     def player_owned(self) -> bool:
-        return self.transfer.player
+        return self.transfer.player.is_blue
 
     def find_escape_route(self) -> Optional[ControlPoint]:
         # TODO: Move units to closest base.
@@ -265,7 +333,7 @@ class AirliftPlanner:
         self.game = game
         self.transfer = transfer
         self.next_stop = next_stop
-        self.for_player = transfer.destination.captured
+        self.for_player = transfer.player
         self.package = Package(next_stop, game.db.flights, auto_asap=True)
 
     def compatible_with_mission(
@@ -289,7 +357,7 @@ class AirliftPlanner:
 
         home = airfield.position
         pickup = self.transfer.position.position
-        drop_off = self.transfer.position.position
+        drop_off = self.next_stop.position
         if meters(home.distance_to_point(pickup)) > self.HELO_MAX_RANGE:
             return False
 
@@ -301,7 +369,9 @@ class AirliftPlanner:
 
         return True
 
-    def create_package_for_airlift(self, now: datetime) -> None:
+    def create_package_for_airlift(
+        self, now: datetime, events: GameUpdateEvents
+    ) -> None:
         distance_cache = ObjectiveDistanceCache.get_closest_airfields(
             self.transfer.position
         )
@@ -322,13 +392,8 @@ class AirliftPlanner:
         if self.package.flights:
             self.package.set_tot_asap(now)
             self.game.ato_for(self.for_player).add_package(self.package)
-            from game.server import EventStream
-            from game.sim import GameUpdateEvents
-
-            events = GameUpdateEvents()
             for f in self.package.flights:
-                events = events.new_flight(f)
-            EventStream.put_nowait(events)
+                events.new_flight(f)
 
     def create_airlift_flight(self, squadron: Squadron) -> int:
         available_aircraft = squadron.untasked_aircraft
@@ -383,11 +448,16 @@ class MultiGroupTransport(MissionTarget, Transport):
         Transport.__init__(self, destination)
         self.origin = origin
         self.transfers: List[TransferOrder] = []
+        #: Owner of the transfers this transport carries, kept after it empties.
+        self.owner: Optional[Player] = None
 
-    def is_friendly(self, to_player: bool) -> bool:
-        return self.origin.captured
+    def is_friendly(self, to_player: Player) -> bool:
+        return self.player_owned == to_player
 
     def add_units(self, transfer: TransferOrder) -> None:
+        if self.transfers and transfer.player is not self.player_owned:
+            raise ValueError("Transport ownership does not match transfer's player")
+        self.owner = transfer.player
         self.transfers.append(transfer)
         transfer.transport = self
 
@@ -432,8 +502,13 @@ class MultiGroupTransport(MissionTarget, Transport):
                 yield unit_type
 
     @property
-    def player_owned(self) -> bool:
-        return self.origin.captured
+    def player_owned(self) -> Player:
+        if self.transfers:
+            return self.transfers[0].player
+        # An emptied transport can still be a package target. Saves from before
+        # owners were recorded fall back to the origin's owner.
+        owner = getattr(self, "owner", None)
+        return owner if owner is not None else self.origin.captured
 
     def find_escape_route(self) -> Optional[ControlPoint]:
         raise NotImplementedError
@@ -443,14 +518,14 @@ class MultiGroupTransport(MissionTarget, Transport):
 
     @property
     def coalition(self) -> Coalition:
-        return self.origin.coalition
+        return self.origin.coalition.game.coalition_for(self.player_owned)
 
 
 class Convoy(MultiGroupTransport):
     def __init__(self, origin: ControlPoint, destination: ControlPoint) -> None:
         super().__init__(namegen.next_convoy_name(), origin, destination)
 
-    def mission_types(self, for_player: bool) -> Iterator[FlightType]:
+    def mission_types(self, for_player: Player) -> Iterator[FlightType]:
         if self.is_friendly(for_player):
             return
 
@@ -476,7 +551,7 @@ class CargoShip(MultiGroupTransport):
     def __init__(self, origin: ControlPoint, destination: ControlPoint) -> None:
         super().__init__(namegen.next_cargo_ship_name(), origin, destination)
 
-    def mission_types(self, for_player: bool) -> Iterator[FlightType]:
+    def mission_types(self, for_player: Player) -> Iterator[FlightType]:
         if self.is_friendly(for_player):
             return
 
@@ -570,21 +645,27 @@ class CargoShipMap(TransportMap[CargoShip]):
 
 
 class PendingTransfers:
-    def __init__(self, game: Game, player: bool) -> None:
+    def __init__(self, game: Game, player: Player) -> None:
         self.game = game
         self.player = player
         self.convoys = ConvoyMap()
         self.cargo_ships = CargoShipMap()
         self.pending_transfers: List[TransferOrder] = []
 
+    def __setstate__(self, state: dict[str, Any]) -> None:
+        # Migration: Convert old boolean player values to Player enum
+        if "player" in state and isinstance(state["player"], bool):
+            from game.theater.player import Player
+
+            if state["player"]:
+                state["player"] = Player.BLUE
+            else:
+                state["player"] = Player.RED
+
+        self.__dict__.update(state)
+
     def __iter__(self) -> Iterator[TransferOrder]:
         yield from self.pending_transfers
-
-    def _send_supply_route_event_stream_update(self) -> None:
-        from game.server import EventStream
-
-        with EventStream.event_context() as events:
-            events.update_supply_routes()
 
     @property
     def pending_transfer_count(self) -> int:
@@ -596,11 +677,14 @@ class PendingTransfers:
     def index_of_transfer(self, transfer: TransferOrder) -> int:
         return self.pending_transfers.index(transfer)
 
-    def network_for(self, control_point: ControlPoint) -> TransitNetwork:
-        return self.game.transit_network_for(control_point.captured)
+    @property
+    def network(self) -> TransitNetwork:
+        return self.game.transit_network_for(self.player)
 
-    def arrange_transport(self, transfer: TransferOrder, now: datetime) -> None:
-        network = self.network_for(transfer.position)
+    def arrange_transport(
+        self, transfer: TransferOrder, now: datetime, events: GameUpdateEvents
+    ) -> None:
+        network = self.network
         path = network.shortest_path_between(transfer.position, transfer.destination)
         next_stop = path[0]
         if not transfer.request_airflift:
@@ -616,13 +700,51 @@ class PendingTransfers:
                 return self.cargo_ships.add(transfer, next_stop)
         else:
             next_stop = transfer.destination
-        AirliftPlanner(self.game, transfer, next_stop).create_package_for_airlift(now)
+        AirliftPlanner(self.game, transfer, next_stop).create_package_for_airlift(
+            now, events
+        )
 
-    def new_transfer(self, transfer: TransferOrder, now: datetime) -> None:
+    def new_transfer(
+        self,
+        transfer: TransferOrder,
+        now: datetime,
+        events: GameUpdateEvents | None = None,
+    ) -> None:
+        if transfer.player != self.player:
+            # Not an assert: ownership mismatches must fail even under
+            # optimized Python (-O strips asserts).
+            raise ValueError(
+                f"Transfer {transfer} is owned by {transfer.player} but was "
+                f"submitted to the {self.player} coalition's transfers"
+            )
+        if events is None:
+            from game.sim import GameUpdateEvents
+
+            events = GameUpdateEvents()
+            publish_events = True
+        else:
+            publish_events = False
         transfer.origin.base.commit_losses(transfer.units)
         self.pending_transfers.append(transfer)
-        self.arrange_transport(transfer, now)
-        self._send_supply_route_event_stream_update()
+        self.arrange_transport(transfer, now, events)
+        # Both ends are marked: the destination's inbound-units projection
+        # changes even though its reserve does not.
+        events.update_motorpools_at(transfer.origin, transfer.destination)
+        events.update_supply_routes()
+        if publish_events:
+            # Standalone callers publish immediately and serialization no
+            # longer reconciles motorpools, so refresh before publication to
+            # avoid a stale payload. Callers that supply events own the
+            # refresh (the Qt model, or the following initialize_turn for
+            # end-of-turn processing). The refresh here never replans: this
+            # path may run during finish_turn, where only part of the theater
+            # has processed and rebuilding the opposing ATO would be wrong.
+            self.game.refresh_motorpools(
+                transfer.origin, transfer.destination, events=events
+            )
+            from game.server import EventStream
+
+            EventStream.put_nowait(events)
 
     def split_transfer(self, transfer: TransferOrder, size: int) -> TransferOrder:
         """Creates a smaller transfer that is a subset of the original."""
@@ -644,84 +766,125 @@ class PendingTransfers:
             units[unit_type] = take
         for td in to_delete:
             del transfer.units[td]
-        new_transfer = TransferOrder(transfer.origin, transfer.destination, units)
+        new_transfer = TransferOrder(
+            transfer.origin,
+            transfer.destination,
+            units,
+            player=transfer.player,
+        )
+        new_transfer.position = transfer.position
         self.pending_transfers.append(new_transfer)
         return new_transfer
 
     # Type checking ignored because singledispatchmethod doesn't work with required type
     # definitions. The implementation methods are all typed, so should be fine.
+    # The dispatch classes are passed explicitly to .register() to avoid
+    # get_type_hints() evaluation (which would require importing GameUpdateEvents
+    # at module load time, creating a circular import through game.sim).
     @singledispatchmethod
-    def cancel_transport(  # type: ignore
+    def cancel_transport(
         self,
-        transport,
+        transport: object,
         transfer: TransferOrder,
+        events: GameUpdateEvents,
     ) -> None:
         pass
 
-    @cancel_transport.register
+    @cancel_transport.register(Airlift)
     def _cancel_transport_air(
-        self, transport: Airlift, _transfer: TransferOrder
+        self, transport: Airlift, _transfer: TransferOrder, events: GameUpdateEvents
     ) -> None:
-        from game.sim import GameUpdateEvents
-        from game.server import EventStream
-
         flight = transport.flight
         flight.package.remove_flight(flight)
-        events = GameUpdateEvents().delete_flight(flight)
+        events.delete_flight(flight)
         if not flight.package.flights:
             self.game.ato_for(self.player).remove_package(flight.package)
-            events = events.delete_flights_in_package(flight.package)
-        EventStream().put_nowait(events)
+            events.delete_flights_in_package(flight.package)
 
-    @cancel_transport.register
+    @cancel_transport.register(Convoy)
     def _cancel_transport_convoy(
-        self, transport: Convoy, transfer: TransferOrder
+        self, transport: Convoy, transfer: TransferOrder, events: GameUpdateEvents
     ) -> None:
         self.convoys.remove(transport, transfer)
 
-    @cancel_transport.register
+    @cancel_transport.register(CargoShip)
     def _cancel_transport_cargo_ship(
-        self, transport: CargoShip, transfer: TransferOrder
+        self, transport: CargoShip, transfer: TransferOrder, events: GameUpdateEvents
     ) -> None:
         self.cargo_ships.remove(transport, transfer)
 
-    def cancel_transfer(self, transfer: TransferOrder) -> None:
-        if transfer.transport is not None:
-            self.cancel_transport(transfer.transport, transfer)
-        self.pending_transfers.remove(transfer)
-        transfer.origin.base.commission_units(transfer.units)
-        self._send_supply_route_event_stream_update()
+    def cancel_transfer(
+        self, transfer: TransferOrder, events: GameUpdateEvents | None = None
+    ) -> None:
+        if events is None:
+            from game.sim import GameUpdateEvents
 
-    def perform_transfers(self) -> None:
+            events = GameUpdateEvents()
+            publish_events = True
+        else:
+            publish_events = False
+        if transfer.transport is not None:
+            self.cancel_transport(transfer.transport, transfer, events)
+        self.pending_transfers.remove(transfer)
+        if transfer.origin.is_friendly(self.player):
+            transfer.disband_at(transfer.origin)
+        else:
+            # Refunding at a captured origin would hand the units to its new
+            # owner, so they halt where they are instead.
+            transfer.disband()
+            events.update_motorpools_at(transfer.position)
+        # Both ends are marked: cancelling changes the destination's
+        # inbound-units projection as well as the origin's reserve.
+        events.update_motorpools_at(transfer.origin, transfer.destination)
+        events.update_supply_routes()
+        if publish_events:
+            # Same standalone-publication refresh as new_transfer: without it
+            # the immediately published payload would carry stale motorpool
+            # buckets. As there, this refresh never replans so a standalone
+            # call cannot rebuild the opposing ATO mid-finish_turn.
+            self.game.refresh_motorpools(
+                transfer.origin, transfer.destination, events=events
+            )
+            from game.server import EventStream
+
+            EventStream.put_nowait(events)
+
+    def perform_transfers(self, events: GameUpdateEvents) -> None:
         """
         Performs completable transfers from the list of pending transfers and adds
         uncompleted transfers which are en route back to the list of pending transfers.
         Disbands all convoys and cargo ships
         """
-        self.disband_uncompletable_transfers()
+        self.disband_uncompletable_transfers(events)
+        had_transfers = bool(self.pending_transfers)
         incomplete = []
         for transfer in self.pending_transfers:
+            origin = transfer.position
             transfer.proceed()
+            # Refresh both the pre-move (origin/current) and post-move
+            # (destination/commission) locations.
+            events.update_motorpools_at(origin, transfer.position)
             if not transfer.completed:
                 incomplete.append(transfer)
         self.pending_transfers = incomplete
         self.convoys.disband_all()
         self.cargo_ships.disband_all()
-        self._send_supply_route_event_stream_update()
+        if had_transfers:
+            events.update_supply_routes()
 
-    def plan_transports(self, now: datetime) -> None:
+    def plan_transports(self, now: datetime, events: GameUpdateEvents) -> None:
         """
         Plan transports for all pending and completable transfers which don't have a
         transport assigned already. This calculates the shortest path between current
         position and destination on every execution to ensure the route is adopted to
         recent changes in the theater state / transit network.
         """
-        self.disband_uncompletable_transfers()
+        self.disband_uncompletable_transfers(events)
         for transfer in self.pending_transfers:
             if transfer.transport is None:
-                self.arrange_transport(transfer, now)
+                self.arrange_transport(transfer, now, events)
 
-    def disband_uncompletable_transfers(self) -> None:
+    def disband_uncompletable_transfers(self, events: GameUpdateEvents) -> None:
         """
         Disbands all transfers from the list of pending_transfers which can not be
         completed anymore because the theater state changed or the transit network does
@@ -729,10 +892,18 @@ class PendingTransfers:
         """
         completable_transfers = []
         for transfer in self.pending_transfers:
-            if not transfer.is_completable(self.network_for(transfer.position)):
+            if not transfer.is_completable(self.network):
+                origin = transfer.position
+                escape = transfer.find_escape_route()
                 if transfer.transport:
-                    self.cancel_transport(transfer.transport, transfer)
+                    self.cancel_transport(transfer.transport, transfer, events)
                 transfer.disband()
+                # Disband may commission units at the position or the escape
+                # route snapshotted before transport cancellation.
+                events.update_motorpools_at(origin)
+                if escape is not None:
+                    events.update_motorpools_at(escape)
+                events.update_supply_routes()
             else:
                 completable_transfers.append(transfer)
         self.pending_transfers = completable_transfers
@@ -757,7 +928,7 @@ class PendingTransfers:
         if control_point.has_factory:
             is_major_hub = control_point.total_aircraft_parking(parking_type) > 0
             # Check if there is a CP which is only reachable via Airlift
-            transit_network = self.network_for(control_point)
+            transit_network = self.network
             for cp in self.game.theater.control_points_for(self.player):
                 # check if the CP has no factory, is reachable from the current
                 # position and can only be reached with airlift connections

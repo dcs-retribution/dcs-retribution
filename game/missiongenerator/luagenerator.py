@@ -10,15 +10,14 @@ from dcs import Mission
 from dcs.action import DoScript, DoScriptFile
 from dcs.translation import String
 from dcs.triggers import TriggerStart
-from dcs.unit import Skill
 
 from game.ato import FlightType
+from game.data.units import UnitClass
 from game.dcs.aircrafttype import AircraftType
 from game.plugins import LuaPluginManager
 from game.theater import TheaterGroundObject
 from game.theater.iadsnetwork.iadsrole import IadsRole
 from game.utils import escape_string_for_lua
-from game.data.units import UnitClass
 from .missiondata import MissionData
 
 if TYPE_CHECKING:
@@ -53,7 +52,16 @@ class LuaGenerator:
         install_path = lua_data.add_item("installPath")
         install_path.set_value(os.path.abspath("."))
 
-        lua_data.add_item("Airbases")
+        airbases_object = lua_data.add_item("Airbases")
+        for runway in self.mission_data.runways:
+            if runway.tacan is not None:
+                airbase_item = airbases_object.add_item()
+                airbase_item.add_key_value("name", runway.airfield_name)
+                airbase_item.add_key_value("tacan", str(runway.tacan))
+                airbase_item.add_key_value(
+                    "tacan_callsign", runway.tacan_callsign or ""
+                )
+
         carriers_object = lua_data.add_item("Carriers")
 
         for carrier in self.mission_data.carriers:
@@ -65,6 +73,10 @@ class LuaGenerator:
             carrier_item.add_key_value(
                 "tacan", str(carrier.tacan.number) + carrier.tacan.band.name
             )
+            carrier_item.add_key_value("tacan_channel", str(carrier.tacan.number))
+            carrier_item.add_key_value("tacan_band", carrier.tacan.band.name)
+            if carrier.icls_channel:
+                carrier_item.add_key_value("icls", str(carrier.icls_channel))
 
         tankers_object = lua_data.add_item("Tankers")
         for tanker in self.mission_data.tankers:
@@ -102,13 +114,15 @@ class LuaGenerator:
         for logistic_info in self.mission_data.logistics:
             if logistic_info.transport not in transports:
                 transports.append(logistic_info.transport)
-            coalition_color = "blue" if logistic_info.blue else "red"
+            coalition_color = "blue" if logistic_info.blue.is_blue else "red"
             logistics_item = logistics_flights.add_item()
             logistics_item.add_data_array("pilot_names", logistic_info.pilot_names)
             logistics_item.add_key_value("pickup_zone", logistic_info.pickup_zone)
             logistics_item.add_key_value("drop_off_zone", logistic_info.drop_off_zone)
             logistics_item.add_key_value("target_zone", logistic_info.target_zone)
-            logistics_item.add_key_value("side", str(2 if logistic_info.blue else 1))
+            logistics_item.add_key_value(
+                "side", str(2 if logistic_info.blue.is_blue else 1)
+            )
             logistics_item.add_key_value("logistic_unit", logistic_info.logistic_unit)
             logistics_item.add_key_value(
                 "aircraft_type", logistic_info.transport.dcs_id
@@ -144,7 +158,7 @@ class LuaGenerator:
 
         target_points = lua_data.add_item("TargetPoints")
         for flight in self.mission_data.flights:
-            if flight.friendly and flight.flight_type in [
+            if flight.friendly.is_blue and flight.flight_type in [
                 FlightType.ANTISHIP,
                 FlightType.DEAD,
                 FlightType.SEAD,
@@ -178,7 +192,7 @@ class LuaGenerator:
         for cp in self.game.theater.controlpoints:
             coalition_object = (
                 lua_data.get_or_create_item("BlueAA")
-                if cp.captured
+                if cp.captured.is_blue
                 else lua_data.get_or_create_item("RedAA")
             )
             for ground_object in cp.ground_objects:
@@ -202,7 +216,9 @@ class LuaGenerator:
         # Should probably do the same with all the roles... but the script is already
         # tolerant of those being empty.
         for node in self.game.theater.iads_network.skynet_nodes(self.game):
-            coalition = iads_object.get_or_create_item("BLUE" if node.player else "RED")
+            coalition = iads_object.get_or_create_item(
+                "BLUE" if node.player.is_blue else "RED"
+            )
             iads_type = coalition.get_or_create_item(node.iads_role.value)
             iads_element = iads_type.add_item()
             iads_element.add_key_value("dcsGroupName", node.dcs_name)
@@ -265,6 +281,15 @@ class LuaGenerator:
             for client_unit in flight.client_units:
                 forward_observer = forward_observer_object.add_item()
                 forward_observer.add_key_value("unitName", client_unit.name)
+
+        escorts_object = lua_data.add_item("Escorts")
+        for escort in self.mission_data.escorts:
+            escort_item = escorts_object.add_item()
+            escort_item.add_key_value("escortGroupId", str(escort.escort_group_id))
+            escort_item.add_key_value("escortedGroupId", str(escort.escorted_group_id))
+            escort_item.add_key_value(
+                "engagementRangeMeters", str(escort.engagement_range_meters)
+            )
 
         trigger = TriggerStart(comment="Set DCS Retribution data")
         trigger.add_action(DoScript(String(lua_data.create_operations_lua())))

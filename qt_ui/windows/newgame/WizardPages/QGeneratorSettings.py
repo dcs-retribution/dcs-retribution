@@ -34,6 +34,26 @@ class BudgetInputs(QtWidgets.QGridLayout):
 
 
 class GeneratorOptions(QtWidgets.QWizardPage):
+    def _exclusive_hds(self, turned_on: bool, other: QtWidgets.QCheckBox) -> None:
+        """Keep the two High Digit SAMs builds from being selected together.
+
+        They are separate mods, not versions of one: each renames units the other
+        still uses, so a campaign built for one spawns sites with missing pieces on
+        the other -- silently, because DCS just drops a unit type it cannot resolve.
+        """
+        if not turned_on or not other.isChecked():
+            return
+        other.setChecked(False)
+        box = QtWidgets.QMessageBox(self)
+        box.setIcon(QtWidgets.QMessageBox.Icon.Information)
+        box.setWindowTitle("Only one High Digit SAMs build")
+        box.setText(
+            "The original High Digit SAMs and the Ultimate Compilation rename each "
+            "other's units, so only one can be used at a time."
+        )
+        box.setInformativeText("The other one has been unselected.")
+        box.exec()
+
     def __init__(self, campaign: Campaign, parent=None):
         super().__init__(parent)
 
@@ -108,6 +128,8 @@ class GeneratorOptions(QtWidgets.QWizardPage):
         self.registerField("uh_60l", self.uh_60l)
         self.f4bc_phantom = QtWidgets.QCheckBox()
         self.registerField("f4bc_phantom", self.f4bc_phantom)
+        self.f4e_expanded_weapons = QtWidgets.QCheckBox()
+        self.registerField("f4e_expanded_weapons", self.f4e_expanded_weapons)
         self.f9f_panther = QtWidgets.QCheckBox()
         self.registerField("f9f_panther", self.f9f_panther)
         self.f15d_baz = QtWidgets.QCheckBox()
@@ -144,6 +166,8 @@ class GeneratorOptions(QtWidgets.QWizardPage):
         self.registerField("su15_flagon", self.su15_flagon)
         self.su30_flanker_h = QtWidgets.QCheckBox()
         self.registerField("su30_flanker_h", self.su30_flanker_h)
+        self.su35s_flanker_m = QtWidgets.QCheckBox()
+        self.registerField("su35s_flanker_m", self.su35s_flanker_m)
         self.su57_felon = QtWidgets.QCheckBox()
         self.registerField("su57_felon", self.su57_felon)
         self.ov10a_bronco = QtWidgets.QCheckBox()
@@ -152,6 +176,16 @@ class GeneratorOptions(QtWidgets.QWizardPage):
         self.registerField("frenchpack", self.frenchpack)
         self.high_digit_sams = QtWidgets.QCheckBox()
         self.registerField("high_digit_sams", self.high_digit_sams)
+        self.high_digit_sams_ultimate = QtWidgets.QCheckBox()
+        self.registerField("high_digit_sams_ultimate", self.high_digit_sams_ultimate)
+        # The two High Digit SAMs builds rename each other's units, so having both
+        # installed breaks either way round. Ticking one clears the other.
+        self.high_digit_sams.toggled.connect(
+            lambda on: self._exclusive_hds(on, self.high_digit_sams_ultimate)
+        )
+        self.high_digit_sams_ultimate.toggled.connect(
+            lambda on: self._exclusive_hds(on, self.high_digit_sams)
+        )
         self.swedishmilitaryassetspack = QtWidgets.QCheckBox()
         self.registerField("swedishmilitaryassetspack", self.swedishmilitaryassetspack)
         self.coldwarassets = QtWidgets.QCheckBox()
@@ -166,14 +200,26 @@ class GeneratorOptions(QtWidgets.QWizardPage):
         self.registerField("vietnamwarvessels", self.vietnamwarvessels)
         self.chinesemilitaryassetspack = QtWidgets.QCheckBox()
         self.registerField("chinesemilitaryassetspack", self.chinesemilitaryassetspack)
+        self.iranmilitaryassetspack = QtWidgets.QCheckBox()
+        self.registerField("iranmilitaryassetspack", self.iranmilitaryassetspack)
         self.russianmilitaryassetspack = QtWidgets.QCheckBox()
         self.registerField("russianmilitaryassetspack", self.russianmilitaryassetspack)
         self.usamilitaryassetspack = QtWidgets.QCheckBox()
         self.registerField("usamilitaryassetspack", self.usamilitaryassetspack)
+        self.ukmilitaryassetspack = QtWidgets.QCheckBox()
+        self.registerField("ukmilitaryassetspack", self.ukmilitaryassetspack)
         self.ukrainemilitaryassetspack = QtWidgets.QCheckBox()
         self.registerField("ukrainemilitaryassetspack", self.ukrainemilitaryassetspack)
         self.mig31bm_foxhound = QtWidgets.QCheckBox()
         self.registerField("mig31bm_foxhound", self.mig31bm_foxhound)
+        self.mam = QtWidgets.QCheckBox()
+        self.registerField("mam", self.mam)
+        self.tornado_adv = QtWidgets.QCheckBox()
+        self.registerField("tornado_adv", self.tornado_adv)
+        self.vsnf35 = QtWidgets.QCheckBox()
+        self.registerField("vsnf35", self.vsnf35)
+        self.f111c = QtWidgets.QCheckBox()
+        self.registerField("f111c", self.f111c)
 
         modHelpText = QtWidgets.QLabel(
             "<p>Select the mods you have installed. If your chosen factions support them, you'll be able to use these mods in your campaign.</p>"
@@ -184,7 +230,7 @@ class GeneratorOptions(QtWidgets.QWizardPage):
         modLayout_row = 1
 
         mod_pairs = [
-            ("A-4E Skyhawk (v2.2.0)", self.a4_skyhawk),
+            ("A-4E Skyhawk (v2.3.0)", self.a4_skyhawk),
             ("A-6A Intruder (v2.7.5.01)", self.a6a_intruder),
             ("A-7E Corsair II", self.a7e_corsair2),
             ("C-130J-30 Super Hercules (v6.8.2)", self.hercules),
@@ -194,7 +240,11 @@ class GeneratorOptions(QtWidgets.QWizardPage):
                 self.chinesemilitaryassetspack,
             ),
             (
-                "CurrentHill Russian Military Assets pack (1.2.1)",
+                "CurrentHill Iran Military Assets pack (2.1.0)",
+                self.iranmilitaryassetspack,
+            ),
+            (
+                "CurrentHill Russian Military Assets pack (2.0.0)",
                 self.russianmilitaryassetspack,
             ),
             (
@@ -202,11 +252,15 @@ class GeneratorOptions(QtWidgets.QWizardPage):
                 self.swedishmilitaryassetspack,
             ),
             (
-                "CurrentHill USA Military Assets pack (1.1.5)",
+                "CurrentHill USA Military Assets pack (1.5.0)",
                 self.usamilitaryassetspack,
             ),
             (
-                "CurrentHill Ukraine Military Assets pack (1.1.1)",
+                "CurrentHill UK Military Assets pack (1.1.2)",
+                self.ukmilitaryassetspack,
+            ),
+            (
+                "CurrentHill Ukraine Military Assets pack (2.0.0)",
                 self.ukrainemilitaryassetspack,
             ),
             ("EA-6B Prowler (v2.9.4.102)", self.ea6b_prowler),
@@ -218,30 +272,43 @@ class GeneratorOptions(QtWidgets.QWizardPage):
             ("F-15D Baz (v1.0)", self.f15d_baz),
             ("F-15I Ra'am (v1.0 by IDF Mods Project)", self.f_15_idf),
             ("F-16I Sufa & F-16D (v3.6 by IDF Mods Project)", self.f_16_idf),
-            ("F-22A Raptor (v3.0)", self.f22_raptor),
+            ("F-22A Raptor (v2.0.0 released May 2025)", self.f22_raptor),
+            ("F-35A/B/C Lightning II (v2.9.2.103 FC3 EFM)", self.vsnf35),
             ("F-4B/C Phantom II (2.8.7.204)", self.f4bc_phantom),
+            ("F-4E Expanded Weapons (v1.0.11)", self.f4e_expanded_weapons),
             ("F-84G Thunderjet (v2.5.7.01)", self.f84g_thunderjet),
+            ("F-111C Aardvark (Warpig Production v2.260208)", self.f111c),
             ("F9F Panther (v2.8.7.101)", self.f9f_panther),
-            ("F/A-18E/F/G Super Hornet (version 2.4.2)", self.fa_18efg),
-            ("F/A-18E/F Super Hornet AI Tanker (version 2.4.2)", self.fa18ef_tanker),
+            ("F/A-18E/F/G Super Hornet (version 2.4.5.260501.RC1)", self.fa_18efg),
+            (
+                "F/A-18E/F Super Hornet AI Tanker (version 2.4.5.260501.RC1)",
+                self.fa18ef_tanker,
+            ),
             ("Frenchpack (v4.9.1)", self.frenchpack),
-            ("High Digit SAMs", self.high_digit_sams),
+            ("High Digit SAMs (v2.1.0, Auranis)", self.high_digit_sams),
+            (
+                "High Digit SAMs - Ultimate Compilation (v1.4.4, dcs-sams)",
+                self.high_digit_sams_ultimate,
+            ),
             ("IDF Assets Pack (v1.1 by IDF Mods Project)", self.irondome),
             ("JAS 39 Gripen (v1.8.5-beta)", self.jas39_gripen),
-            ("MiG-31BM (v2.0)", self.mig31bm_foxhound),
+            ("MiG-31BM (v2.62)", self.mig31bm_foxhound),
+            ("Military Aircraft Mod (v1.7.2 - AI Only)", self.mam),
             ("Mirage III (v2.5.7.01)", self.mirage_3),
-            ("OH-6 Cayuse (v1.2)", self.oh_6),
+            ("OH-6 Cayuse (v1.7)", self.oh_6),
             ("OH-6 Vietnam Asset Pack (v1.0)", self.oh_6_vietnamassetpack),
             ("OV-10A Bronco", self.ov10a_bronco),
             ("Saab 105/SK-60B (v1.2.1)", self.sk_60),
             ("Spanish Naval Assets pack (desdemicabina 3.2.0)", self.spanishnavypack),
             ("Star Wars Modpack 2.54+", self.SWPack),
             ("Su-15 Flagon (v1.0)", self.su15_flagon),
-            ("Su-30 Flanker-H (V2.7.73b)", self.su30_flanker_h),
+            ("Su-30 Flanker-H (v2.8.04b + CWS 3.72)", self.su30_flanker_h),
+            ("Su-35S Flanker-M (v2.0.27b)", self.su35s_flanker_m),
             ("Su-57 Felon (build-04)", self.su57_felon),
             ("Super Étendard (v2.5.5)", self.super_etendard),
-            ("UH-60L Black Hawk (v1.3.1)", self.uh_60l),
-            ("Vietnam War Vessels (v0.9.0 by TeTeT)", self.vietnamwarvessels),
+            ("Tornado F3 ADV (1.0)", self.tornado_adv),
+            ("UH-60L Black Hawk (v2.1.5)", self.uh_60l),
+            ("Vietnam War Vessels (v3.0.0 by TeTeT)", self.vietnamwarvessels),
         ]
 
         for i in range(len(mod_pairs)):
@@ -287,6 +354,7 @@ class GeneratorOptions(QtWidgets.QWizardPage):
         self.hercules.setChecked(s.get("hercules", False))
         self.uh_60l.setChecked(s.get("uh_60l", False))
         self.f4bc_phantom.setChecked(s.get("f4bc_phantom", False))
+        self.f4e_expanded_weapons.setChecked(s.get("f4e_expanded_weapons", False))
         self.f15d_baz.setChecked(s.get("f15d_baz", False))
         self.f_15_idf.setChecked(s.get("f_15_idf", False))
         self.f_16_idf.setChecked(s.get("f_16_idf", False))
@@ -307,6 +375,9 @@ class GeneratorOptions(QtWidgets.QWizardPage):
         self.ov10a_bronco.setChecked(s.get("ov10a_bronco", False))
         self.frenchpack.setChecked(s.get("frenchpack", False))
         self.high_digit_sams.setChecked(s.get("high_digit_sams", False))
+        self.high_digit_sams_ultimate.setChecked(
+            s.get("high_digit_sams_ultimate", False)
+        )
         self.spanishnavypack.setChecked(s.get("spanishnavypack", False))
         self.irondome.setChecked(s.get("irondome", False))
         self.swedishmilitaryassetspack.setChecked(
@@ -316,10 +387,18 @@ class GeneratorOptions(QtWidgets.QWizardPage):
         self.chinesemilitaryassetspack.setChecked(
             s.get("chinesemilitaryassetspack", False)
         )
+        self.iranmilitaryassetspack.setChecked(s.get("iranmilitaryassetspack", False))
         self.russianmilitaryassetspack.setChecked(
             s.get("russianmilitaryassetspack", False)
         )
         self.usamilitaryassetspack.setChecked(s.get("usamilitaryassetspack", False))
+        self.ukmilitaryassetspack.setChecked(s.get("ukmilitaryassetspack", False))
         self.ukrainemilitaryassetspack.setChecked(
             s.get("ukrainemilitaryassetspack", False)
         )
+        self.tornado_adv.setChecked(s.get("tornado_adv", False))
+        self.vsnf35.setChecked(s.get("vsnf35", False))
+        self.f111c.setChecked(s.get("f111c", False))
+        self.oh_6.setChecked(s.get("oh_6", False))
+        self.oh_6_vietnamassetpack.setChecked(s.get("oh_6_vietnamassetpack", False))
+        self.mam.setChecked(s.get("mam", False))

@@ -8,9 +8,11 @@
   ],
   "aircrafts": [
     "B-52H Stratofortress",
-	"B-47 Stratojet",
-	"B-58 Hustler",
+	  "B-47 Stratojet",
+	  "B-58 Hustler",
     "C-130",
+    "C-130J-30",
+    "C-130J-30 Super Hercules",
     "CH-47D",
     "CH-47F Block I",
     "A-4E Skyhawk",
@@ -21,6 +23,7 @@
     "F-4E-45MC Phantom II",
     "F-5E Tiger II",
     "F-100 Super Sabre",
+    "F-100D Super Sabre",
     "F-104C Starfighter",
     "F-105D Thunderchief",
     "F-105G Thunderchief",
@@ -58,7 +61,7 @@
   ],
   "naval_units": [],
   "air_defense_units": [
-    "SAM Hawk SR (AN/MPQ-50)",
+    "EWR AN/FPS-117 Radar",
     "M163 Vulcan Air Defense System",
     "M48 Chaparral"
   ],
