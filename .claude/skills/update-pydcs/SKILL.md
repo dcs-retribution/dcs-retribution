@@ -1,6 +1,6 @@
 ---
 name: update-pydcs
-description: Update the DCS Retribution fork of pydcs to a new DCS World version (vanilla, no mods) from a fresh pydcs_export.lua export, then bump the pinned pydcs commit in dcs-retribution and fix anything the update breaks. Use when a maintainer says "update pydcs", "new DCS version/patch", "bump pydcs", "pydcs export", or "support DCS 2.9.x". Not for adding/updating modded units (that is the mod-support workflow) or terrain/beacon updates.
+description: Update the DCS Retribution fork of pydcs to a new DCS World version (vanilla, no mods) from a fresh pydcs_export.lua export, then bump the pinned pydcs commit in dcs-retribution and fix anything the update breaks. Use when a maintainer says "update pydcs", "new DCS version/patch", "bump pydcs", "pydcs export", or "support DCS 2.9.x". Not for adding/updating modded units (that is the mod-support workflow) or terrains/beacons (new-terrain).
 ---
 
 # Update pydcs to a new DCS version

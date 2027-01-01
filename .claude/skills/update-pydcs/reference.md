@@ -30,7 +30,7 @@ The export script (`pydcs/tools/pydcs_export.lua`) always writes to `%USERPROFIL
 **Not produced by this export (out of scope):**
 - `dcs/terrain/*/airports.py`: separate airport export, done per map update.
 - `resources/dcs/beacons/*.json` in Retribution: `resources/tools/import_beacons.py`,
-  only for map updates. See the wiki page *New-terrain-module-checklist*.
+  only for map updates. See the new-terrain skill.
 - `pydcs_extensions/*` mod data: the *Modded-Unit-Support* workflow (vanilla export, then
   a modded export, then diff).
 

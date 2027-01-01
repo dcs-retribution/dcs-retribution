@@ -6,15 +6,16 @@ Instructions for AI coding agents (Claude Code, Copilot, Cursor, Codex, ...) wor
 
 Step-by-step workflows live in `.claude/skills/<name>/SKILL.md` (Agent Skills format). Any
 agent can follow them: read the `SKILL.md`, then any files it links to. Helper scripts are
-stdlib-only Python.
+Python; run them with the repo venv.
 
 | Workflow | When | File |
 |---|---|---|
 | Update pydcs to a new DCS version | New DCS patch; "update/bump pydcs" | [.claude/skills/update-pydcs/SKILL.md](.claude/skills/update-pydcs/SKILL.md) |
 | Add or update a mod | New mod, new mod version, mod units moved to base game | [.claude/skills/mod-support/SKILL.md](.claude/skills/mod-support/SKILL.md) |
+| Add or update a terrain (map) | New DCS map module; a map pydcs has but Retribution doesn't; re-export a terrain's airports | [.claude/skills/new-terrain/SKILL.md](.claude/skills/new-terrain/SKILL.md) |
 | Nightly, beta and release builds | "cut a beta", "release", hotfix, build numbers | [docs/dev/releasing.md](docs/dev/releasing.md) |
 
-Planned: terrain/beacon updates (wiki *New-terrain-module-checklist*).
+Planned: landmap generation for new terrains (wiki *Creating shape files in QGIS for map data*).
 
 ## Before you commit or open a PR
 
