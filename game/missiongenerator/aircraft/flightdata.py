@@ -72,6 +72,16 @@ class FlightData:
 
     custom_name: Optional[str]
 
+    #: The DCS group name the flight was generated under, so mission generation
+    #: can tell injected Lua which groups hold client slots.
+    group_name: str = ""
+
+    #: Readable pilot identity for the flight's AI slots, by DCS unit name. The
+    #: scripting engine has no other name for an AI pilot, and a Retribution
+    #: unit name identifies the package target rather than the crew, so mission
+    #: generation supplies the campaign pilot for the radio calls and lists.
+    ai_pilot_names: dict[str, str] = field(default_factory=dict)
+
     callsign: str = field(init=False)
 
     #: Map of radio frequencies to their assigned radio and channel, if any.
