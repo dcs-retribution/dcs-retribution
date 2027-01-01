@@ -129,6 +129,7 @@ class ModSettings:
     ukrainemilitaryassetspack: bool = False
     mig31bm_foxhound: bool = False
     VSN_F35: bool = False
+    x02s: bool = False
 
 
 class GameGenerator:

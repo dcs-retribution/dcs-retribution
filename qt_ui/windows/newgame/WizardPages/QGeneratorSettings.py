@@ -220,6 +220,8 @@ class GeneratorOptions(QtWidgets.QWizardPage):
         self.registerField("vsnf35", self.vsnf35)
         self.f111c = QtWidgets.QCheckBox()
         self.registerField("f111c", self.f111c)
+        self.x02s = QtWidgets.QCheckBox()
+        self.registerField("x02s", self.x02s)
 
         modHelpText = QtWidgets.QLabel(
             "<p>Select the mods you have installed. If your chosen factions support them, you'll be able to use these mods in your campaign.</p>"
@@ -309,6 +311,7 @@ class GeneratorOptions(QtWidgets.QWizardPage):
             ("Tornado F3 ADV (1.0)", self.tornado_adv),
             ("UH-60L Black Hawk (v2.1.5)", self.uh_60l),
             ("Vietnam War Vessels (v3.0.0 by TeTeT)", self.vietnamwarvessels),
+            ("X-02S Strike Wyvern (v0.1.0)", self.x02s),
         ]
 
         for i in range(len(mod_pairs)):

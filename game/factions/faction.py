@@ -1002,6 +1002,8 @@ class Faction:
         # Warpig Productions F-111C v2.260103
         if not mod_settings.f111c:
             self.remove_aircraft("F111C")
+        if not mod_settings.x02s:
+            self.remove_aircraft("X02S_STRIKE_WYVERN")
 
     def remove_aircraft(self, name: str) -> None:
         for aircraft_set in [self.aircraft, self.awacs, self.tankers]:
