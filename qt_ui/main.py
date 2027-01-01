@@ -1,6 +1,7 @@
 import argparse
 import logging
 import ntpath
+import os
 import sys
 import tempfile
 from datetime import datetime
@@ -68,6 +69,10 @@ def on_game_load(game: Optional[Game]) -> None:
 
 
 def run_ui(game: Optional[Game], ui_flags: UiFlags) -> None:
+    # Since Qt 6.5.1 the map's web view hands frames to Qt over Direct3D 11 by default
+    # on Windows, which can leave white blocks on the map. Use OpenGL, as Qt 6.4 did.
+    # Set QSG_RHI_BACKEND to override.
+    os.environ.setdefault("QSG_RHI_BACKEND", "opengl")
     QApplication.setHighDpiScaleFactorRoundingPolicy(
         Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
     )
