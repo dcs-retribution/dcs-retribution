@@ -20,7 +20,11 @@ from pydcs_extensions.weapon_injector import inject_weapons
 
 class WeaponsSW:
 
-    IRIS_T_IR_AAM = {"clsid": "{CH_IRIS-T}", "name": "IRIS-T IR AAM", "weight": 88.4}
+    IRIS_T_IR_AAM = {
+        "clsid": "{CH_IRIS-T}",
+        "name": "IRIS-T IR AAM",
+        "weight": 88.4,
+    }
 
     Meteor_AMRAAM___Active_Radar_AAM = {
         "clsid": "{CH_Meteor}",
@@ -70,7 +74,11 @@ class WeaponsSW:
         "weight": 946.06,
     }
 
-    RBS_15_Mk4 = {"clsid": "{CH_RBS15MK4}", "name": "RBS-15 Mk4", "weight": 650}
+    RBS_15_Mk4 = {
+        "clsid": "{CH_RBS15MK4}",
+        "name": "RBS-15 Mk4",
+        "weight": 650,
+    }
 
 
 inject_weapons(WeaponsSW)
@@ -78,8 +86,8 @@ inject_weapons(WeaponsSW)
 
 ## ARTILLERY
 @vehiclemod
-class Grkpbv90(unittype.VehicleType):
-    id = "Grkpbv90"
+class CH_Grkpbv90(unittype.VehicleType):
+    id = "CH_Grkpbv90"
     name = "[CH] Grkpbv 90 SPM"
     detection_range = 0
     threat_range = 7500
@@ -88,8 +96,8 @@ class Grkpbv90(unittype.VehicleType):
 
 
 @vehiclemod
-class Artillerisystem08_SGR77B(unittype.VehicleType):
-    id = "Artillerisystem08_SGR77B"
+class CH_Artillerisystem08_SGR77B(unittype.VehicleType):
+    id = "CH_Artillerisystem08_SGR77B"
     name = "[CH] Archer SPG SGR77B"
     detection_range = 10000
     threat_range = 40000
@@ -98,8 +106,8 @@ class Artillerisystem08_SGR77B(unittype.VehicleType):
 
 
 @vehiclemod
-class Artillerisystem08_M982(unittype.VehicleType):
-    id = "Artillerisystem08_M982"
+class CH_Artillerisystem08_M982(unittype.VehicleType):
+    id = "CH_Artillerisystem08_M982"
     name = "[CH] Archer SPG M982 Excalibur"
     detection_range = 0
     threat_range = 50000
@@ -109,8 +117,8 @@ class Artillerisystem08_M982(unittype.VehicleType):
 
 # Air Defense
 @vehiclemod
-class LvKv9040(unittype.VehicleType):
-    id = "LvKv9040"
+class CH_LvKv9040(unittype.VehicleType):
+    id = "CH_LvKv9040"
     name = "[CH] Lvkv 9040B SPAAG"
     detection_range = 15000
     threat_range = 4000
@@ -119,8 +127,8 @@ class LvKv9040(unittype.VehicleType):
 
 
 @vehiclemod
-class LvS_103_Lavett103_Rb103A(unittype.VehicleType):
-    id = "LvS-103_Lavett103_Rb103A"
+class CH_LvS_103_Lavett103_Rb103A(unittype.VehicleType):
+    id = "CH_LvS-103_Lavett103_Rb103A"
     name = "[CH] LvS-103 Lavett 103 Rb103A LN"
     detection_range = 0
     threat_range = 160000
@@ -129,8 +137,8 @@ class LvS_103_Lavett103_Rb103A(unittype.VehicleType):
 
 
 @vehiclemod
-class LvS_103_Lavett103_Rb103B(unittype.VehicleType):
-    id = "LvS-103_Lavett103_Rb103B"
+class CH_LvS_103_Lavett103_Rb103B(unittype.VehicleType):
+    id = "CH_LvS-103_Lavett103_Rb103B"
     name = "[CH] LvS-103 Lavett 103 Rb103B LN"
     detection_range = 0
     threat_range = 120000
@@ -139,8 +147,8 @@ class LvS_103_Lavett103_Rb103B(unittype.VehicleType):
 
 
 @vehiclemod
-class LvS_103_Lavett103_HX_Rb103A(unittype.VehicleType):
-    id = "LvS-103_Lavett103_HX_Rb103A"
+class CH_LvS_103_Lavett103_HX_Rb103A(unittype.VehicleType):
+    id = "CH_LvS-103_Lavett103_HX_Rb103A"
     name = "[CH] LvS-103 Lavett 103 Rb103A LN (HX)"
     detection_range = 0
     threat_range = 160000
@@ -149,8 +157,8 @@ class LvS_103_Lavett103_HX_Rb103A(unittype.VehicleType):
 
 
 @vehiclemod
-class LvS_103_Lavett103_HX_Rb103B(unittype.VehicleType):
-    id = "LvS-103_Lavett103_HX_Rb103B"
+class CH_LvS_103_Lavett103_HX_Rb103B(unittype.VehicleType):
+    id = "CH_LvS-103_Lavett103_HX_Rb103B"
     name = "[CH] LvS-103 Lavett 103 Rb103B LN (HX)"
     detection_range = 0
     threat_range = 120000
@@ -159,8 +167,8 @@ class LvS_103_Lavett103_HX_Rb103B(unittype.VehicleType):
 
 
 @vehiclemod
-class LvS_103_StriE103(unittype.VehicleType):
-    id = "LvS-103_StriE103"
+class CH_LvS_103_StriE103(unittype.VehicleType):
+    id = "CH_LvS-103_StriE103"
     name = "[CH] LvS-103 StriE 103 ECS (HX)"
     detection_range = 0
     threat_range = 0
@@ -169,8 +177,8 @@ class LvS_103_StriE103(unittype.VehicleType):
 
 
 @vehiclemod
-class LvS_103_PM103(unittype.VehicleType):
-    id = "LvS-103_PM103"
+class CH_LvS_103_PM103(unittype.VehicleType):
+    id = "CH_LvS-103_PM103"
     name = "[CH] LvS-103 PM 103 STR"
     detection_range = 200000
     threat_range = 0
@@ -179,8 +187,8 @@ class LvS_103_PM103(unittype.VehicleType):
 
 
 @vehiclemod
-class LvS_103_PM103_HX(unittype.VehicleType):
-    id = "LvS-103_PM103_HX"
+class CH_LvS_103_PM103_HX(unittype.VehicleType):
+    id = "CH_LvS-103_PM103_HX"
     name = "[CH] LvS-103 PM 103 STR (HX)"
     detection_range = 200000
     threat_range = 0
@@ -189,8 +197,8 @@ class LvS_103_PM103_HX(unittype.VehicleType):
 
 
 @vehiclemod
-class LvS_103_Elverk103(unittype.VehicleType):
-    id = "LvS-103_Elverk103"
+class CH_LvS_103_Elverk103(unittype.VehicleType):
+    id = "CH_LvS-103_Elverk103"
     name = "[CH] LvS-103 Elverk 103 EPP (HX)"
     detection_range = 0
     threat_range = 0
@@ -199,8 +207,8 @@ class LvS_103_Elverk103(unittype.VehicleType):
 
 
 @vehiclemod
-class RBS_70(unittype.VehicleType):
-    id = "RBS-70"
+class CH_RBS_70(unittype.VehicleType):
+    id = "CH_RBS-70"
     name = "[CH] RBS 70 VSHORAD LN"
     detection_range = 0
     threat_range = 8000
@@ -209,8 +217,8 @@ class RBS_70(unittype.VehicleType):
 
 
 @vehiclemod
-class RBS_90(unittype.VehicleType):
-    id = "RBS-90"
+class CH_RBS_90(unittype.VehicleType):
+    id = "CH_RBS-90"
     name = "[CH] RBS 90 VSHORAD LN"
     detection_range = 20000
     threat_range = 8000
@@ -219,8 +227,8 @@ class RBS_90(unittype.VehicleType):
 
 
 @vehiclemod
-class RBS_98(unittype.VehicleType):
-    id = "RBS-98"
+class CH_RBS_98(unittype.VehicleType):
+    id = "CH_RBS-98"
     name = "[CH] RBS 98 SAM LN (BvS 10)"
     detection_range = 0
     threat_range = 20000
@@ -229,8 +237,8 @@ class RBS_98(unittype.VehicleType):
 
 
 @vehiclemod
-class UndE23(unittype.VehicleType):
-    id = "UndE23"
+class CH_UndE23(unittype.VehicleType):
+    id = "CH_UndE23"
     name = "[CH] UndE 23 (RBS 70/90/98) STR"
     detection_range = 300000
     threat_range = 0
@@ -240,8 +248,8 @@ class UndE23(unittype.VehicleType):
 
 ## INFANTRY
 @vehiclemod
-class SwedishinfantryAK4(unittype.VehicleType):
-    id = "SwedishinfantryAK4"
+class CH_SwedishinfantryAK4(unittype.VehicleType):
+    id = "CH_SwedishinfantryAK4"
     name = "[CH] Ak 4 Soldier"
     detection_range = 0
     threat_range = 600
@@ -250,8 +258,8 @@ class SwedishinfantryAK4(unittype.VehicleType):
 
 
 @vehiclemod
-class SwedishinfantryAK5(unittype.VehicleType):
-    id = "SwedishinfantryAK5"
+class CH_SwedishinfantryAK5(unittype.VehicleType):
+    id = "CH_SwedishinfantryAK5"
     name = "[CH] Ak 5 Soldier"
     detection_range = 0
     threat_range = 500
@@ -260,8 +268,8 @@ class SwedishinfantryAK5(unittype.VehicleType):
 
 
 @vehiclemod
-class SwedishinfantryAK5GT(unittype.VehicleType):
-    id = "SwedishinfantryAK5GT"
+class CH_SwedishinfantryAK5GT(unittype.VehicleType):
+    id = "CH_SwedishinfantryAK5GT"
     name = "[CH] Ak 5 Granattillsats Soldier"
     detection_range = 0
     threat_range = 500
@@ -270,8 +278,8 @@ class SwedishinfantryAK5GT(unittype.VehicleType):
 
 
 @vehiclemod
-class SwedishinfantryKSP90(unittype.VehicleType):
-    id = "SwedishinfantryKSP90"
+class CH_SwedishinfantryKSP90(unittype.VehicleType):
+    id = "CH_SwedishinfantryKSP90"
     name = "[CH] Ksp 90 Soldier"
     detection_range = 0
     threat_range = 700
@@ -280,8 +288,8 @@ class SwedishinfantryKSP90(unittype.VehicleType):
 
 
 @vehiclemod
-class SwedishinfantryKSP58(unittype.VehicleType):
-    id = "SwedishinfantryKSP58"
+class CH_SwedishinfantryKSP58(unittype.VehicleType):
+    id = "CH_SwedishinfantryKSP58"
     name = "[CH] Ksp 58 Soldier"
     detection_range = 0
     threat_range = 1200
@@ -290,8 +298,8 @@ class SwedishinfantryKSP58(unittype.VehicleType):
 
 
 @vehiclemod
-class SwedishinfantryPskott86(unittype.VehicleType):
-    id = "SwedishinfantryPskott86"
+class CH_SwedishinfantryPskott86(unittype.VehicleType):
+    id = "CH_SwedishinfantryPskott86"
     name = "[CH] Pskott 86 Soldier"
     detection_range = 0
     threat_range = 400
@@ -300,8 +308,8 @@ class SwedishinfantryPskott86(unittype.VehicleType):
 
 
 @vehiclemod
-class RBS_57(unittype.VehicleType):
-    id = "RBS-57"
+class CH_RBS_57(unittype.VehicleType):
+    id = "CH_RBS-57"
     name = "[CH] RBS 57 ATGM Soldier"
     detection_range = 0
     threat_range = 1000
@@ -310,8 +318,8 @@ class RBS_57(unittype.VehicleType):
 
 
 @vehiclemod
-class RBS_58(unittype.VehicleType):
-    id = "RBS-58"
+class CH_RBS_58(unittype.VehicleType):
+    id = "CH_RBS-58"
     name = "[CH] RBS 58 ATGM"
     detection_range = 5000
     threat_range = 5000
@@ -320,8 +328,8 @@ class RBS_58(unittype.VehicleType):
 
 
 @vehiclemod
-class AG_90(unittype.VehicleType):
-    id = "AG-90"
+class CH_AG_90(unittype.VehicleType):
+    id = "CH_AG-90"
     name = "[CH] Ag 90 Sniper AMR"
     detection_range = 5000
     threat_range = 1800
@@ -331,8 +339,8 @@ class AG_90(unittype.VehicleType):
 
 ##Armor
 @vehiclemod
-class CV9040(unittype.VehicleType):
-    id = "CV9040"
+class CH_CV9040(unittype.VehicleType):
+    id = "CH_CV9040"
     name = "[CH] Strf 9040B IFV"
     detection_range = 0
     threat_range = 4000
@@ -351,8 +359,8 @@ class CH_Strf9040C(unittype.VehicleType):
 
 
 @vehiclemod
-class Strv103(unittype.VehicleType):
-    id = "Strv103"
+class CH_Strv103(unittype.VehicleType):
+    id = "CH_Strv103"
     name = "[CH] Strv 103 MBT"
     detection_range = 6000
     threat_range = 6000
@@ -361,8 +369,8 @@ class Strv103(unittype.VehicleType):
 
 
 @vehiclemod
-class Strv2000(unittype.VehicleType):
-    id = "Strv2000"
+class CH_Strv2000(unittype.VehicleType):
+    id = "CH_Strv2000"
     name = "[CH] Strv 2000 T140/40 MBT"
     detection_range = 8000
     threat_range = 8000
@@ -371,8 +379,8 @@ class Strv2000(unittype.VehicleType):
 
 
 @vehiclemod
-class Volvo740(unittype.VehicleType):
-    id = "Volvo740"
+class CH_Volvo740(unittype.VehicleType):
+    id = "CH_Volvo740"
     name = "[CH] Volvo 740 Improvised fighting vehicle"
     detection_range = 0
     threat_range = 1200
@@ -442,8 +450,8 @@ class CH_SisuGTP(unittype.VehicleType):
 
 ## Missiles
 @vehiclemod
-class RBS_15KA(unittype.VehicleType):
-    id = "RBS-15KA"
+class CH_RBS_15KA(unittype.VehicleType):
+    id = "CH_RBS-15KA"
     name = "[CH] RBS 15KA LBASM"
     detection_range = 300000
     threat_range = 300000
