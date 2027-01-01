@@ -125,19 +125,28 @@ PARAMETERS = TransverseMercator(
 
 `scripts/dcs_session.py` is the normal way (SKILL.md Phase 2):
 
-- `setup <key> [--only airports|coords] [--standlist FILE]` refuses to run if DCS is
-  running, if a session is already open, or if the installed `MissionScripting.lua` is
-  already pydcs's copy (the original is lost: repair DCS). It writes the backups and a
-  `session.json` to `~/dcs-terrain-export-backup` (`--backup-dir`) before changing
-  anything. Then it patches `me_map_window.lua`, swaps `MissionScripting.lua`, and
-  creates the export mission with pydcs's own `create_mission()`. The standlist
-  defaults to `~/standlist.lua`.
-- `restore` copies the backups back, checks each byte for byte, and deletes them. It
-  then reports whether each export was written after `setup`. STALE means an old file
-  from an earlier run; MISSING means the DCS step didn't happen.
+- `setup <key> [--only airports|coords] [--standlist FILE]` checks everything before it
+  changes anything. It refuses if DCS is running, a session is already open, the key
+  isn't registered, `me_map_window.lua` already has a dump hook, or
+  `MissionScripting.lua` is empty. Then it writes the backups and a `session.json` to
+  `~/dcs-terrain-export-backup` (`--backup-dir`) and makes the changes. If it fails
+  halfway, it undoes them.
+  - The dump hook writes only while the terrain being exported is loaded (it checks
+    `terrainDATA.getTerrainDATA('id')` against the pydcs `Terrain.name`), so placing
+    an aircraft on another map can't overwrite the standlist. The standlist defaults
+    to `~/standlist.lua`.
+  - `MissionScripting.lua` is left alone when it already allows `io` and `lfs`, as
+    Retribution players usually have it. Otherwise it's swapped for pydcs's copy.
+  - The export mission comes from pydcs's own `create_mission()`.
+- `restore` puts the backups back, checks each byte for byte, and deletes them only
+  once every file is back, so a failed restore can be rerun. A file that is neither the
+  original nor what setup wrote (a DCS update or repair during the session) is left
+  as it is, and its backup is kept. It then reports whether each export was written
+  after `setup`. STALE means an old file from an earlier run; MISSING means the DCS
+  step didn't happen, or it ran on the wrong terrain.
 - `status` shows an open session. `terrain_status.py` also warns about one.
-- The DCS path, Saved Games folder (including `dcs_variant.txt` variants such as
-  `DCS.openbeta`) and pydcs checkout are found as `dcs_paths.py` describes. Each has
+- The DCS path, Saved Games folder (including a moved Windows Saved Games folder and
+  `dcs_variant.txt` variants such as `DCS.openbeta`) and pydcs checkout are found as `dcs_paths.py` describes. Each has
   an option and an environment variable.
 - To test changes to the script, point it at a fake install: copy the two DCS files
   into `<tmp>/dcs/MissionEditor/modules/` and `<tmp>/dcs/Scripts/`, create
@@ -153,7 +162,8 @@ user-writable path such as `C:\Users\<you>\standlist.lua`, with backslashes doub
 the Lua line). Then give the human this text:
 
 > **Before launching DCS**
-> 1. Make a backup copy of `<DCS>\MissionEditor\modules\me_map_window.lua`.
+> 1. Make backup copies of `<DCS>\MissionEditor\modules\me_map_window.lua` and
+>    `<DCS>\Scripts\MissionScripting.lua`.
 > 2. In `me_map_window.lua`, find `function createAircraft(aircraftType, mapX, mapY)`. Paste
 >    this function **above** it:
 >    ```lua
@@ -197,7 +207,8 @@ the Lua line). Then give the human this text:
 > 7. Press Enter in the terminal. This restores `MissionScripting.lua`. It then prints the
 >    projection, or "Found errors in projection parameters". Either is fine: the agent
 >    redoes that step.
-> 8. Restore `me_map_window.lua` from your backup.
+> 8. Restore `me_map_window.lua` from your backup. If `MissionScripting.lua` is now
+>    empty, restore it from your backup too.
 > 9. Tell the agent the paths of `standlist.lua` and `coords.json`.
 
 If only one of the two exports is needed (airports for a terrain pydcs already has),
@@ -233,10 +244,12 @@ For airports only, open any mission on the terrain in step 4.
   - Writes `dcs/terrain/projections/<key>.py`, not `dcs/terrain/<pkg>/projection.py`.
   - Needs `--dcs` (it crashes without it) and the terrain class to import, which is why
     Phase 1 creates placeholders first.
-  - Backs up `MissionScripting.lua` only if it differs from pydcs's copy. If a previous
-    run was interrupted and left pydcs's copy in place, the "restore" writes an empty
-    file. `terrain_status.py` warns when the installed file is pydcs's copy. Fix it with a
-    DCS repair before running the tool again.
+  - Backs up `MissionScripting.lua` only if it differs from pydcs's copy. If it doesn't,
+    its "restore" writes an **empty** file. That happens after an interrupted run, and
+    also for any Retribution player whose own desanitized file matches pydcs's
+    byte for byte. That's why the manual steps back the file up first.
+    `terrain_status.py` warns about an empty file. Restore it from the backup (a DCS
+    repair would also resanitize it, which Retribution doesn't want).
   - Saves the mission under `Saved Games\DCS` even for OpenBeta (it sets the OpenBeta path
     only after saving).
 - **`airport_import.py`**:

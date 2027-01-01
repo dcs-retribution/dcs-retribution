@@ -5,9 +5,10 @@ environment variable, then detection:
 
   DCS install   --dcs-dir, $DCS_DIR, the registry (HKCU/HKLM Software\\Eagle Dynamics\\
                 DCS World[ OpenBeta], value Path), then common install folders.
-  Saved Games   --saved-games, $DCS_SAVED_GAMES, else <home>/Saved Games/DCS[.<variant>],
-                where <variant> comes from <DCS>/dcs_variant.txt (DCS's own rule;
-                OpenBeta installs say "openbeta").
+  Saved Games   --saved-games, $DCS_SAVED_GAMES, else <Saved Games>/DCS[.<variant>].
+                <Saved Games> is the Windows known folder (it can be moved), else
+                <home>/Saved Games. <variant> comes from <DCS>/dcs_variant.txt (DCS's
+                own rule; OpenBeta installs say "openbeta").
   pydcs         --pydcs, $PYDCS_DIR, a sibling ../pydcs of the Retribution repo, then the
                 checkout the running Python imports `dcs` from (an editable install).
 """
@@ -81,7 +82,28 @@ def saved_games_dir(dcs_dir: Optional[Path], arg: Optional[str] = None) -> Path:
         variant = variant_file.read_text(encoding="utf-8", errors="replace").strip()
         if variant:
             name = f"DCS.{variant}"
-    return Path.home() / "Saved Games" / name
+    return saved_games_root() / name
+
+
+# The Windows "Saved Games" known folder, which users can move (Properties > Location).
+SAVED_GAMES_FOLDER_ID = "{4C5C32FF-BB9D-43b0-B5B4-2D72E54EAAA4}"
+
+
+def saved_games_root() -> Path:
+    """The user's Saved Games folder, wherever Windows has it."""
+    if sys.platform == "win32":
+        import winreg
+
+        key = (
+            "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders"
+        )
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as k:
+                value, _ = winreg.QueryValueEx(k, SAVED_GAMES_FOLDER_ID)
+            return Path(os.path.expandvars(value))
+        except OSError:
+            pass
+    return Path.home() / "Saved Games"
 
 
 def is_pydcs_checkout(path: Path) -> bool:

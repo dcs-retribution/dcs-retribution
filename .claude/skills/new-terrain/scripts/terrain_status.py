@@ -145,7 +145,7 @@ class PydcsTerrain:
     airports: list[Airport] = field(default_factory=list)
     all_airports_len: Optional[int] = None
     projection: Optional[dict[str, float]] = None
-    beacon_ids: set[str] = field(default_factory=set)  # RunwayBeacon ids in airports
+    beacon_ids: set[str] = field(default_factory=set)  # Runway/AirportBeacon ids
 
 
 def _num(node: ast.AST) -> Optional[float]:
@@ -193,7 +193,9 @@ def parse_airports(t: PydcsTerrain) -> None:
     if not path.is_file():
         return
     text = read_text(path)
-    t.beacon_ids = set(re.findall(r"RunwayBeacon\(id=['\"]([^'\"]+)['\"]", text))
+    t.beacon_ids = set(
+        re.findall(r"(?:Runway|Airport)Beacon\(id=['\"]([^'\"]+)['\"]", text)
+    )
     tree = ast.parse(text)
     for node in tree.body:
         if isinstance(node, ast.ClassDef):
@@ -455,16 +457,30 @@ def overview(rows: list[Row], ret: Path, pin: Optional[str], pydcs: Path) -> Non
 def check_dcs_hooks(rep: Report, dcs_dir: Path, pydcs: Path) -> None:
     rep.section(f"DCS install hooks ({dcs_dir})")
     ms = dcs_dir / "Scripts" / "MissionScripting.lua"
-    pydcs_ms = pydcs / "tools" / "MissionScripting.lua"
-    if ms.is_file() and pydcs_ms.is_file():
-        if ms.read_bytes() == pydcs_ms.read_bytes():
+    if ms.is_file():
+        text = read_text(ms)
+        if not text.strip():
             rep.warn_(
-                f"{ms} is pydcs's desanitized copy, left from a coords export. Run "
-                "dcs_session.py restore (or a DCS repair). Don't start another "
-                "export first: it would back up this copy, not the original."
+                f"{ms} is empty (export_map_projection.py's restore does that when "
+                "it had no backup): restore it from a backup, or repair DCS"
             )
         else:
-            rep.ok("Scripts/MissionScripting.lua is not pydcs's copy")
+            # Retribution players desanitize io/lfs themselves, so this isn't a
+            # leftover on its own. Leftovers show as an open dcs_session below.
+            sanitized = set(
+                re.findall(
+                    r"^[ \t]*sanitizeModule\(\s*['\"](\w+)['\"]\s*\)", text, re.M
+                )
+            )
+            state = (
+                f"sanitizes {', '.join(sorted(sanitized))}"
+                if sanitized
+                else "sanitizes nothing"
+            )
+            rep.info(
+                f"Scripts/MissionScripting.lua {state} (Retribution players "
+                "usually unsanitize io and lfs)"
+            )
     mm = dcs_dir / "MissionEditor" / "modules" / "me_map_window.lua"
     if mm.is_file():
         if "dumpairportdata" in read_text(mm):

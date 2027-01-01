@@ -1,21 +1,27 @@
 """Prepare DCS for the new-terrain exports, and put it back afterwards.
 
-The exports need two temporary changes to the DCS install:
+The exports need up to two temporary changes to the DCS install:
   airports  MissionEditor/modules/me_map_window.lua gets a function that dumps every
-            airfield's stand list to standlist.lua when an aircraft is placed.
-  coords    Scripts/MissionScripting.lua is swapped for pydcs's desanitized copy, so the
-            export mission (pydcs tools/coord_export.lua) can write coords.json.
+            airfield's stand list to standlist.lua when an aircraft is placed, but only
+            while the terrain being exported is loaded.
+  coords    Scripts/MissionScripting.lua must let missions use io/lfs, so the export
+            mission (pydcs tools/coord_export.lua) can write coords.json. Retribution
+            players usually have it desanitized already; then it's left alone.
+            Otherwise it is swapped for pydcs's desanitized copy.
 
     <py> dcs_session.py setup <key> [--only airports|coords] [--standlist FILE]
     <py> dcs_session.py status
     <py> dcs_session.py restore
 
-setup     backs up the files it changes, applies the changes, and for coords creates
-          Missions/export_<theatre id>.miz in Saved Games (pydcs's create_mission()).
-          <key> is the terrain's key in pydcs tools/export_map_projection.py.
-          It refuses if DCS is running or an earlier session wasn't restored.
-restore   copies the backups back, checks them byte for byte, deletes them, and says
-          whether standlist.lua and coords.json were written during the session.
+setup     checks everything first, then backs up the files it changes, applies the
+          changes, and for coords creates Missions/export_<theatre id>.miz in Saved
+          Games (pydcs's create_mission()). <key> is the terrain's key in pydcs
+          tools/export_map_projection.py. It refuses if DCS is running or an earlier
+          session is open, and undoes its changes if it fails halfway.
+restore   puts the backups back and checks them byte for byte, then deletes them and
+          says whether standlist.lua and coords.json were written during the session.
+          A file that changed since setup (a DCS update or repair) is left as it is.
+          Safe to run again after a failure.
 status    shows the open session, if any.
 
 This replaces running export_map_projection.py by hand, which waits on Enter in a
@@ -34,6 +40,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from types import ModuleType
 from typing import Any, Optional
 
 from dcs_paths import (
@@ -48,7 +55,11 @@ from dcs_paths import (
 RETRIBUTION = Path(__file__).resolve().parents[4]
 SESSION = "session.json"
 
+# terrainDATA.getTerrainDATA('id') is Terrain.GetTerrainConfig('id'), the theatre id.
 DUMP_FUNCTION = """function dumpairportdata()
+    if terrainDATA.getTerrainDATA('id') ~= "@THEATRE@" then
+        return
+    end
     local S = require('Serializer')
     local airdromedump = {}
     for k, v in base.pairs(terrainDATA.getTerrainDATA('Airdromes')) do
@@ -68,6 +79,8 @@ DUMP_FUNCTION = """function dumpairportdata()
 end
 
 """
+CREATE_AIRCRAFT = re.compile(r"^function createAircraft\(.*$", re.M)
+SANITIZE_CALL = re.compile(r"^[ \t]*sanitizeModule\(\s*['\"](\w+)['\"]\s*\)", re.M)
 
 
 def sha256(path: Path) -> str:
@@ -76,6 +89,10 @@ def sha256(path: Path) -> str:
 
 def mtime(path: Path) -> Optional[float]:
     return path.stat().st_mtime if path.is_file() else None
+
+
+def lua_string(text: str) -> str:
+    return text.replace("\\", "\\\\").replace('"', '\\"')
 
 
 def dcs_running() -> bool:
@@ -89,23 +106,40 @@ def dcs_running() -> bool:
     return "DCS.exe" in r.stdout
 
 
-def patch_map_window(path: Path, standlist: Path) -> None:
+def sanitized_modules(scripting: Path) -> set[str]:
+    """Modules MissionScripting.lua still sanitizes (uncommented sanitizeModule calls)."""
+    text = scripting.read_text(encoding="utf-8", errors="replace")
+    return set(SANITIZE_CALL.findall(text))
+
+
+def check_map_window(path: Path) -> str:
+    """Return the file's text if it can be patched; exit with the reason if not."""
     raw = path.read_bytes().decode("utf-8")
     if "dumpairportdata" in raw:
-        sys.exit(f"{path} already has dumpairportdata: restore it first")
-    eol = "\r\n" if "\r\n" in raw else "\n"
-    sig = re.compile(r"^function createAircraft\(.*$", re.M)
-    found = list(sig.finditer(raw))
-    if len(found) != 1:
         sys.exit(
-            f"expected one `function createAircraft(` in {path}, found {len(found)}: "
-            "DCS changed the file; patch it by hand (reference.md)"
+            f"{path} already has dumpairportdata, left from an earlier export. Remove "
+            "it (restore that export's backup, or repair DCS), then run setup again."
         )
-    lua_path = str(standlist).replace("\\", "\\\\").replace('"', '\\"')
-    func = DUMP_FUNCTION.replace("@STANDLIST@", lua_path).replace("\n", eol)
-    m = found[0]
+    found = len(CREATE_AIRCRAFT.findall(raw))
+    if found != 1:
+        sys.exit(
+            f"expected one `function createAircraft(` in {path}, found {found}: DCS "
+            "changed the file; patch it by hand (reference.md, Manual DCS session)"
+        )
+    return raw
+
+
+def patched_map_window(raw: str, standlist: Path, theatre: str) -> str:
+    eol = "\r\n" if "\r\n" in raw else "\n"
+    func = (
+        DUMP_FUNCTION.replace("@THEATRE@", lua_string(theatre))
+        .replace("@STANDLIST@", lua_string(str(standlist)))
+        .replace("\n", eol)
+    )
+    m = CREATE_AIRCRAFT.search(raw)
+    assert m is not None
     line_end = raw.index("\n", m.end()) + 1
-    patched = (
+    return (
         raw[: m.start()]
         + func
         + raw[m.start() : line_end]
@@ -113,25 +147,30 @@ def patch_map_window(path: Path, standlist: Path) -> None:
         + eol
         + raw[line_end:]
     )
-    path.write_bytes(patched.encode("utf-8"))
 
 
-def create_mission(pydcs: Path, key: str, saved_games: Path) -> Path:
+def load_export_tool(pydcs: Path, key: str) -> ModuleType:
+    """Import pydcs's export_map_projection from the checkout, and check the key."""
     sys.path.insert(0, str(pydcs))  # the local pydcs, not the venv's
     sys.path.insert(0, str(pydcs / "tools"))
-    import export_map_projection as emp  # type: ignore[import-not-found,unused-ignore]
-
+    try:
+        import export_map_projection as emp  # type: ignore[import-not-found,unused-ignore]
+    except ImportError as e:
+        sys.exit(f"can't import {pydcs}/tools/export_map_projection.py: {e}")
     if key not in emp.ARG_TO_TERRAIN_MAP:
         sys.exit(
             f"{key!r} is not in export_map_projection.py's ARG_TO_TERRAIN_MAP "
             f"({', '.join(emp.ARG_TO_TERRAIN_MAP)}): register the terrain (Phase 1)"
         )
-    (saved_games / "Missions").mkdir(parents=True, exist_ok=True)
-    emp.DCS_SAVED_GAMES = saved_games
-    return Path(emp.create_mission(emp.ARG_TO_TERRAIN_MAP[key]))
+    return emp
+
+
+def write_session(backup_dir: Path, session: dict[str, Any]) -> None:
+    (backup_dir / SESSION).write_text(json.dumps(session, indent=2), encoding="utf-8")
 
 
 def setup(args: argparse.Namespace, backup_dir: Path) -> int:
+    # Check everything before changing anything.
     if (backup_dir / SESSION).exists():
         sys.exit(f"an earlier session is open ({backup_dir / SESSION}): restore first")
     if dcs_running() and not args.force:
@@ -143,6 +182,8 @@ def setup(args: argparse.Namespace, backup_dir: Path) -> int:
     pydcs = find_pydcs(RETRIBUTION, args.pydcs)
     if pydcs is None or not is_pydcs_checkout(pydcs):
         sys.exit("no pydcs checkout found: pass --pydcs")
+    emp = load_export_tool(pydcs, args.key)
+    terrain = emp.ARG_TO_TERRAIN_MAP[args.key]
     halves = [args.only] if args.only else ["airports", "coords"]
     standlist = Path(args.standlist or Path.home() / "standlist.lua").resolve()
     coords = saved_games / "coords.json"
@@ -150,66 +191,88 @@ def setup(args: argparse.Namespace, backup_dir: Path) -> int:
     map_window = dcs_dir / "MissionEditor" / "modules" / "me_map_window.lua"
     scripting = dcs_dir / "Scripts" / "MissionScripting.lua"
     pydcs_scripting = pydcs / "tools" / "MissionScripting.lua"
-    targets = []
+    changes: list[tuple[Path, bytes]] = []  # (file, new content)
     if "airports" in halves:
-        targets.append(map_window)
+        raw = check_map_window(map_window)
+        new = patched_map_window(raw, standlist, terrain.name)
+        changes.append((map_window, new.encode("utf-8")))
+    swap_scripting = False
     if "coords" in halves:
-        if scripting.read_bytes() == pydcs_scripting.read_bytes():
+        if not scripting.read_text(encoding="utf-8", errors="replace").strip():
             sys.exit(
-                f"{scripting} is already pydcs's copy, so the original is lost: "
-                "repair DCS first"
+                f"{scripting} is empty (left by an interrupted export_map_projection.py"
+                "?): restore it from a backup, or repair DCS"
             )
-        targets.append(scripting)
+        if sanitized_modules(scripting) & {"io", "lfs"}:
+            swap_scripting = True
+            changes.append((scripting, pydcs_scripting.read_bytes()))
 
     backup_dir.mkdir(parents=True, exist_ok=True)
     session: dict[str, Any] = {
         "created": datetime.datetime.now().timestamp(),
         "dcs_dir": str(dcs_dir),
+        "terrain": terrain.name,
         "halves": halves,
         "files": [],
         "outputs": {},
     }
-    for f in targets:
+    for f, new_bytes in changes:
         backup = backup_dir / f.name
         shutil.copy2(f, backup)
         session["files"].append(
-            {"path": str(f), "backup": str(backup), "sha256": sha256(f)}
+            {
+                "path": str(f),
+                "backup": str(backup),
+                "sha256": sha256(f),
+                "patched_sha256": hashlib.sha256(new_bytes).hexdigest(),
+            }
         )
-    # Write the session before changing anything, so restore works after a crash.
-    (backup_dir / SESSION).write_text(json.dumps(session, indent=2), encoding="utf-8")
-
     if "airports" in halves:
         session["outputs"]["standlist"] = {
             "path": str(standlist),
             "mtime_before": mtime(standlist),
         }
-        patch_map_window(map_window, standlist)
-        print(f"patched {map_window}")
     if "coords" in halves:
         session["outputs"]["coords"] = {
             "path": str(coords),
             "mtime_before": mtime(coords),
         }
-        shutil.copyfile(pydcs_scripting, scripting)
-        print(f"replaced {scripting} with pydcs's desanitized copy")
-        session["mission"] = str(create_mission(pydcs, args.key, saved_games))
-        print(f"created {session['mission']}")
-    (backup_dir / SESSION).write_text(json.dumps(session, indent=2), encoding="utf-8")
+    # Recorded before any change, so restore can undo a setup that dies halfway.
+    write_session(backup_dir, session)
+
+    try:
+        for f, new_bytes in changes:
+            f.write_bytes(new_bytes)
+            print(f"changed {f}")
+        if "coords" in halves:
+            if not swap_scripting:
+                print(f"{scripting} already allows io/lfs: left as it is")
+            (saved_games / "Missions").mkdir(parents=True, exist_ok=True)
+            setattr(emp, "DCS_SAVED_GAMES", saved_games)  # where it saves the .miz
+            session["mission"] = str(emp.create_mission(terrain))
+            write_session(backup_dir, session)
+            print(f"created {session['mission']}")
+    except BaseException:
+        print("setup failed; undoing its changes", file=sys.stderr)
+        restore_files(backup_dir, session)
+        raise
     print(f"backups and session: {backup_dir}")
 
-    print("\nNow, in DCS:")
+    print(f"\nNow, in DCS (terrain {terrain.name}):")
     step = 1
-    print(f"  {step}. Open the Mission Editor.", end="")
     if "coords" in halves:
-        print(f" Open {Path(session['mission']).name}.")
+        print(
+            f"  {step}. Open the Mission Editor, then "
+            f"{Path(session['mission']).name}."
+        )
     else:
-        print(" Open or create any mission on the terrain.")
+        print(f"  {step}. Open the Mission Editor, with any mission on {terrain.name}.")
     if "airports" in halves:
         step += 1
         print(
             f"  {step}. Place any aircraft on the map. {standlist} should appear. "
             "If clicking the map does nothing, the Lua failed: see "
-            f"{saved_games / 'Logs' / 'dcs.log'}."
+            f"{saved_games / 'Logs' / 'dcs.log'}. Other terrains write nothing."
         )
     if "coords" in halves:
         step += 1
@@ -218,7 +281,7 @@ def setup(args: argparse.Namespace, backup_dir: Path) -> int:
             f"{coords} should exist."
         )
     print(f"  {step + 1}. Quit DCS, then: dcs_session.py restore")
-    if "coords" in halves:
+    if swap_scripting:
         print(
             "Until then MissionScripting.lua is desanitized: don't join servers or "
             "run untrusted missions."
@@ -226,13 +289,63 @@ def setup(args: argparse.Namespace, backup_dir: Path) -> int:
     return 0
 
 
+def restore_files(backup_dir: Path, session: dict[str, Any]) -> bool:
+    """Put every file back. Deletes nothing unless all of them are done."""
+    done = True
+    kept: list[Path] = []
+    for f in session["files"]:
+        target, backup = Path(f["path"]), Path(f["backup"])
+        current = sha256(target) if target.is_file() else None
+        if current == f["sha256"]:
+            print(f"unchanged or already restored: {target}")
+            continue
+        if current not in (f.get("patched_sha256"), None):
+            # Neither the original nor our change: DCS updated or repaired it.
+            print(
+                f"WARNING: {target} changed since setup (DCS update or repair?); left "
+                f"as it is. The pre-session copy stays at {backup}."
+            )
+            kept.append(backup)
+            continue
+        if not backup.is_file():
+            print(f"ERROR: backup {backup} is missing; {target} not restored")
+            done = False
+            continue
+        try:
+            shutil.copy2(backup, target)
+        except OSError as e:
+            print(f"ERROR: couldn't restore {target}: {e}")
+            done = False
+            continue
+        if sha256(target) == f["sha256"]:
+            print(f"restored {target}")
+        else:
+            print(f"ERROR: {target} doesn't match its backup after copying")
+            done = False
+    if not done:
+        print(
+            f"Backups and {SESSION} kept in {backup_dir}: fix the error, rerun restore"
+        )
+        return False
+    for f in session["files"]:
+        backup = Path(f["backup"])
+        if backup not in kept and backup.is_file():
+            backup.unlink()
+    (backup_dir / SESSION).unlink(missing_ok=True)
+    if not kept:
+        try:
+            backup_dir.rmdir()
+        except OSError:
+            pass
+    return True
+
+
 def report_outputs(session: dict[str, Any]) -> bool:
     ok = True
     for name, o in session["outputs"].items():
         p = Path(o["path"])
         now = mtime(p)
-        fresh = now is not None and now > session["created"]
-        if fresh:
+        if now is not None and now > session["created"]:
             print(f"  {name}: {p} (written during the session)")
         elif now is None:
             print(f"  {name}: {p} MISSING")
@@ -251,24 +364,9 @@ def restore(args: argparse.Namespace, backup_dir: Path) -> int:
     if dcs_running() and not args.force:
         sys.exit("DCS is still running: wait for it to exit (or pass --force)")
     session = json.loads(path.read_text(encoding="utf-8"))
-    failed = False
-    for f in session["files"]:
-        target, backup = Path(f["path"]), Path(f["backup"])
-        shutil.copy2(backup, target)
-        if sha256(target) == f["sha256"]:
-            print(f"restored {target}")
-            backup.unlink()
-        else:
-            print(f"ERROR: {target} doesn't match its backup; backup kept at {backup}")
-            failed = True
-    if failed:
+    if not restore_files(backup_dir, session):
         return 1
-    path.unlink()
-    try:
-        backup_dir.rmdir()
-    except OSError:
-        pass
-    print("exports:")
+    print(f"exports (terrain {session.get('terrain', '?')}):")
     return 0 if report_outputs(session) else 1
 
 
@@ -279,7 +377,10 @@ def status(backup_dir: Path) -> int:
         return 0
     session = json.loads(path.read_text(encoding="utf-8"))
     when = datetime.datetime.fromtimestamp(session["created"])
-    print(f"open session from {when:%Y-%m-%d %H:%M} ({', '.join(session['halves'])})")
+    print(
+        f"open session from {when:%Y-%m-%d %H:%M} for {session.get('terrain', '?')} "
+        f"({', '.join(session['halves'])})"
+    )
     for f in session["files"]:
         print(f"  changed: {f['path']}")
     print("exports:")
