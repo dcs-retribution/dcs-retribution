@@ -39,7 +39,7 @@ body:
         If the bug was found in a nightly or beta build, select "Nightly or beta build"
         and copy the version from the window title into the field below.
       options:
-        - v1.5.0
+        - v1.6.0
         - Nightly or beta build
   - type: input
     attributes:
