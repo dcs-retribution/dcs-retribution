@@ -138,6 +138,7 @@ class NewGameWizard(QtWidgets.QWizard):
             tornado_adv=self.field("tornado_adv"),
             VSN_F35=self.field("vsnf35"),
             f111c=self.field("f111c"),
+            x02s=self.field("x02s"),
         )
 
         blue_faction = self.faction_selection_page.selected_blue_faction

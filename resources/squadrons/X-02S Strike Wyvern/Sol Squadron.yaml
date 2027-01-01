@@ -1,0 +1,23 @@
+---
+name: 68th Experimental Squadron
+nickname: Sol Squadron
+female_pilot_percentage: 0
+country: Combined Joint Task Forces Blue
+role: Multirole Stealth Fighter
+aircraft: X-02S Strike Wyvern
+livery: Default New
+mission_types:
+  - Anti-ship
+  - BAI
+  - BARCAP
+  - CAS
+  - DEAD
+  - Escort
+  - Intercept
+  - OCA/Aircraft
+  - OCA/Runway
+  - SEAD
+  - SEAD Escort
+  - Strike
+  - Fighter sweep
+  - TARCAP

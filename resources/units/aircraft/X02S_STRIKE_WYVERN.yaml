@@ -1,0 +1,36 @@
+description: "The X-02S Strike Wyvern is an advanced multirole stealth fighter developed by Gründer Industries for \
+  the Erusean Air Force (EAF), first seeing combat during the 2019 Lighthouse War. \
+  It is designed to excel in both air superiority and precision strike missions, leveraging cutting-edge stealth technology, \
+  advanced avionics, and a versatile weapons suite. The aircraft features a sleek design with variable-geometry wings and internal weapon bays \
+  to minimize radar cross-section and enhance survivability in contested environments. \ \
+  Powered by next-generation engines with 3D thrust-vectoring capabilities, the X-02S achieves exceptional maneuverability, even post-stall, as well as speeds \
+  exceeding Mach 2. It is equipped with a state-of-the-art radar capable of long-range target detection and tracking, \
+  as well as an IRST on top of the nose and an EOTS system below. \ \
+  The X-02S can carry a diverse array of munitions, including air-to-air missiles, precision-guided bombs, cruise missiles, \
+  as well as a long-range 'Arclight' electromagnetic launcher (EML), \
+  allowing it to engage a wide range of targets effectively. With its combination of stealth, speed, and firepower, the X-02S Strike Wyvern \
+  represents a formidable asset for modern aerial combat operations."
+introduced: 2019
+manufacturer: North Osea Gründer Industries
+origin: Erusea
+price: 50
+role: Multirole Stealth Fighter
+variants:
+  X-02S Strike Wyvern: {}
+max_range: 800
+tasks:
+  #Anti-ship: 450
+  BAI: 900
+  BARCAP: 450
+  CAS: 450
+  #DEAD: 350
+  Escort: 450
+  Fighter sweep: 700
+  Intercept: 750
+  OCA/Aircraft: 600
+  OCA/Runway: 600
+  #SEAD: 350
+  #SEAD Escort: 350
+  Strike: 900
+  TARCAP: 900
+has_built_in_target_pod: true

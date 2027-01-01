@@ -49,6 +49,7 @@ from .ukmilitaryassetspack import *
 from .ukrainemilitaryassetspack import *
 from .tornado_adv import *
 from .VSN_F35 import *
+from .x02s import *
 
 
 def load_mods() -> None:
