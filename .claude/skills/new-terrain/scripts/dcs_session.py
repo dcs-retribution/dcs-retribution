@@ -20,8 +20,10 @@ setup     checks everything first, then backs up the files it changes, applies t
           session is open, and undoes its changes if it fails halfway.
 restore   puts the backups back and checks them byte for byte, then deletes them and
           says whether standlist.lua and coords.json were written during the session.
-          A file that changed since setup (a DCS update or repair) is left as it is.
-          Safe to run again after a failure.
+          A file that still carries setup's change is restored even if it was edited.
+          One that doesn't (DCS updated or repaired it during the session) is left as
+          it is, and its backup is kept as <name>.kept-<time>. Safe to run again after
+          a failure.
 status    shows the open session, if any.
 
 This replaces running export_map_projection.py by hand, which waits on Enter in a
@@ -85,6 +87,11 @@ SANITIZE_CALL = re.compile(r"^[ \t]*sanitizeModule\(\s*['\"](\w+)['\"]\s*\)", re
 
 def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def norm_sha256(data: bytes) -> str:
+    """Hash ignoring line endings."""
+    return hashlib.sha256(data.replace(b"\r\n", b"\n")).hexdigest()
 
 
 def mtime(path: Path) -> Optional[float]:
@@ -222,17 +229,27 @@ def setup(args: argparse.Namespace, backup_dir: Path) -> int:
                 f"{backup_dir / f.name} exists, left by an earlier session. Check "
                 "whether it's a copy you still need, move it away, then run setup again."
             )
-    for f, new_bytes in changes:
-        backup = backup_dir / f.name
-        shutil.copy2(f, backup)
-        session["files"].append(
-            {
-                "path": str(f),
-                "backup": str(backup),
-                "sha256": sha256(f),
-                "patched_sha256": hashlib.sha256(new_bytes).hexdigest(),
-            }
-        )
+    made: list[Path] = []
+    try:
+        for f, new_bytes in changes:
+            backup = backup_dir / f.name
+            made.append(backup)
+            shutil.copy2(f, backup)
+            session["files"].append(
+                {
+                    "path": str(f),
+                    "backup": str(backup),
+                    "sha256": sha256(f),
+                    "patched_sha256": hashlib.sha256(new_bytes).hexdigest(),
+                    "patched_norm_sha256": norm_sha256(new_bytes),
+                }
+            )
+    except BaseException:
+        # Nothing in DCS has changed yet: drop this run's backups, so they don't
+        # block the next setup.
+        for b in made:
+            b.unlink(missing_ok=True)
+        raise
     if "airports" in halves:
         session["outputs"]["standlist"] = {
             "path": str(standlist),
@@ -295,15 +312,18 @@ def setup(args: argparse.Namespace, backup_dir: Path) -> int:
     return 0
 
 
-def still_ours(target: Path) -> bool:
+def still_ours(target: Path, entry: dict[str, Any]) -> bool:
     """Does the file still carry setup's change, whatever else was edited?"""
     if not target.is_file():
         return True
     if target.name == "me_map_window.lua":
         return "dumpairportdata" in target.read_text(encoding="utf-8", errors="replace")
-    # MissionScripting.lua is only swapped when it sanitized io/lfs, so a file that
-    # still allows them is ours. A DCS update or repair sanitizes it again.
-    return not sanitized_modules(target) & {"io", "lfs"}
+    # MissionScripting.lua: setup wrote pydcs's copy. Compare content, not just
+    # io/lfs: after a DCS update during the session, a player may desanitize the new
+    # file by hand, and that file must not be replaced by the pre-update backup.
+    if "patched_norm_sha256" in entry:
+        return norm_sha256(target.read_bytes()) == entry["patched_norm_sha256"]
+    return not sanitized_modules(target) & {"io", "lfs"}  # sessions before this field
 
 
 def restore_files(
@@ -324,14 +344,22 @@ def restore_files(
         changed_by_dcs = (
             not rollback
             and current != f.get("patched_sha256")
-            and not still_ours(target)
+            and not still_ours(target, f)
         )
         if changed_by_dcs:
             # Neither the original nor our change: DCS updated or repaired it.
-            stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-            keep = backup.with_name(f"{backup.name}.kept-{stamp}")
             if backup.is_file():
-                backup.rename(keep)
+                stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+                keep = backup.with_name(f"{backup.name}.kept-{stamp}")
+                try:
+                    backup.rename(keep)
+                except OSError as e:
+                    print(f"ERROR: couldn't rename {backup}: {e}")
+                    done = False
+                    continue
+            else:  # renamed by an earlier restore run that then failed
+                earlier = sorted(backup.parent.glob(f"{backup.name}.kept-*"))
+                keep = earlier[-1] if earlier else backup
             print(
                 f"WARNING: {target} changed since setup (DCS update or repair?); left "
                 f"as it is. The pre-session copy is kept at {keep}."

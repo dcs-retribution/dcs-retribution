@@ -494,6 +494,15 @@ def check_dcs_hooks(rep: Report, dcs_dir: Path, pydcs: Path) -> None:
             f"dcs_session.py has an open session ({DEFAULT_BACKUP_DIR}): once DCS "
             "is closed, run dcs_session.py restore"
         )
+    elif any(
+        (DEFAULT_BACKUP_DIR / n).is_file()
+        for n in ("me_map_window.lua", "MissionScripting.lua")
+    ):
+        rep.warn_(
+            f"{DEFAULT_BACKUP_DIR} has DCS file backups but no session: check whether "
+            "you need them, then move them away (dcs_session.py setup refuses "
+            "while they're there)"
+        )
     kept = sorted(DEFAULT_BACKUP_DIR.glob("*.kept-*"))
     if kept:
         rep.warn_(

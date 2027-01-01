@@ -143,8 +143,9 @@ PARAMETERS = TransverseMercator(
   setup's change (the dump hook, or io/lfs still allowed in a swapped
   `MissionScripting.lua`) is always restored, even if it was edited during the session.
   A file that doesn't (a DCS update or repair during the session) is left as it is, and
-  its backup is renamed `<name>.kept-<time>`, which `terrain_status.py` warns about
-  until someone deletes it. It then reports whether each export was written
+  its backup is renamed `<name>.kept-<time>`. `terrain_status.py` warns about kept
+  copies, and about backups left without a session, in the default backup folder
+  (not in a custom `--backup-dir`). It then reports whether each export was written
   after `setup`. STALE means an old file from an earlier run; MISSING means the DCS
   step didn't happen, or it ran on the wrong terrain.
 - `status` shows an open session. `terrain_status.py` also warns about one.
