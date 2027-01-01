@@ -52,6 +52,10 @@ class Faction:
     # Country used by this faction
     country: Country
 
+    # Nations a CJTF faction's squadrons prefer, in order. The first one also names
+    # generated squadrons.
+    squadron_countries: List[Country] = field(default_factory=list)
+
     # Nice name of the faction
     name: str = field(default="")
 
@@ -138,6 +142,8 @@ class Faction:
         self.__dict__.update(state)
         if not hasattr(self, "weapons_introduction_year_overrides"):
             self.weapons_introduction_year_overrides = {}
+        if not hasattr(self, "squadron_countries"):
+            self.squadron_countries = []
 
     def has_access_to_dcs_type(self, unit_type: Type[DcsUnitType]) -> bool:
         # Vehicle and Ship Units
@@ -212,6 +218,10 @@ class Faction:
         faction.name = json.get("name", "")
         if not faction.name:
             raise AssertionError("Faction has no valid name")
+
+        faction.squadron_countries = [
+            country_with_name(n) for n in json.get("squadron_countries", [])
+        ]
 
         faction.authors = json.get("authors", "")
         faction.description = json.get("description", "")
@@ -336,6 +346,7 @@ class Faction:
     def to_dict(self) -> dict[str, Any]:
         return {
             "country": self.country.name,
+            "squadron_countries": [c.name for c in self.squadron_countries],
             "name": self.name,
             "description": self.description,
             "authors": self.authors,
