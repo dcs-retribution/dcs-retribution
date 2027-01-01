@@ -41,7 +41,7 @@ class CustomFlightPlan(FlightPlan[CustomLayout]):
         )
         for waypoint in self.waypoints:
             if waypoint in target_types:
-                return waypoint
+                return waypoint  # type: ignore[unreachable]
         return self.layout.departure
 
     def tot_for_waypoint(self, waypoint: FlightWaypoint) -> datetime | None:

@@ -54,6 +54,8 @@
 * **[CSAR]** Pilots ejected and delivered home in the same mission are now returned to the squadron instead of being placed on the map as brand-new downed pilots, so the next turn no longer asks you to rescue people you already brought home.
 * **[CSAR]** Survivors who eject mid-mission are now visible on the F10 map and the MFD like pre-placed survivors; the spawn used to inherit the hidden pilot template's flags.
 * **[CSAR]** Mid-mission survivors now stand where their parachute touched down instead of at the ejection point kilometres away: the touchdown is attributed to the closest friendly ejection within a plausible parachute drift (5 km) and descent time (15 minutes), an opposing side's chute landing or an over-age descent no longer moves a friendly survivor, and water landings, ground exits and the aircraft's identity are preserved.
+* **[Data]** The F-14A-95-GR, F-14A-135-GR, F-14A-135-GR (Early), F-14B and F-14B(U) now default to 30 flares / 30 chaff instead of 60 flares and no chaff.
+* **[UI]** The CurrentHill B-21 showed no icon or banner after its unit ID changed to `CH_B-21`; the images are renamed to match.
 * **[Logistics]** Helicopter airlifts check their range to the actual drop-off point instead of the pickup point, and an airlift split keeps the split units where the transfer currently is.
 * **[Mission Generation]** A strike against a target with no units left, such as a destroyed building, made mission generation fail. The strike now generates with no bombing tasks.
 * **[UX]** Clicking a motorpool that was added to an existing save when it was loaded raised an error instead of opening it; such motorpools now open like any other.

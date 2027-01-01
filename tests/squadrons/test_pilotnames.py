@@ -82,7 +82,7 @@ def test_every_mapped_country_name_is_a_real_pydcs_country() -> None:
     # pydcs so a stale entry fails CI instead of shipping.
     from dcs.countries import country_dict
 
-    valid_names = {country.name for country in country_dict.values()}
+    valid_names = {country.name for country in country_dict.values()}  # type: ignore
     unknown = sorted(name for name in COUNTRY_FAKER_LOCALES if name not in valid_names)
     assert not unknown, f"Unknown pydcs country names in the locale table: {unknown}"
 

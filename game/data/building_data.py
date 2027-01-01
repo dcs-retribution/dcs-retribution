@@ -71,5 +71,5 @@ FORTIFICATION_UNITS = [
     c for c in vars(dcs.vehicles.Fortification).values() if inspect.isclass(c)
 ]
 FORTIFICATION_UNITS_ID = [
-    c.id for c in vars(dcs.vehicles.Fortification).values() if inspect.isclass(c)
+    c.id for c in vars(dcs.vehicles.Fortification).values() if inspect.isclass(c)  # type: ignore
 ]

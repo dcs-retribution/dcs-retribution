@@ -1,20 +1,19 @@
 from __future__ import annotations
 
+import typing
 from datetime import datetime
 from types import SimpleNamespace
-import typing
 from typing import Any, cast
 from unittest.mock import MagicMock
 
 import pytest
-from dcs.mapping import Point
 from PySide6.QtCore import QPoint
 from PySide6.QtGui import QContextMenuEvent
 from PySide6.QtWidgets import QApplication, QLabel, QMenu
+from dcs.mapping import Point
 
 from game.purchaseadapter import GroundUnitPurchaseAdapter
 from game.sim import GameUpdateEvents
-from game.migrator import Migrator
 from game.theater.base import Base
 from game.theater.player import Player
 from game.transfers import (
@@ -23,7 +22,6 @@ from game.transfers import (
     PendingTransfers,
     TransferOrder,
 )
-from game.theater.transitnetwork import TransitNetwork
 from qt_ui.models import TransferModel
 from qt_ui.windows.PendingTransfersDialog import PendingTransfersDialog
 from qt_ui.windows.basemenu.NewUnitTransferDialog import (
@@ -55,7 +53,7 @@ def test_cheat_menu_uses_explicit_opfor_transfer_label(app: QApplication) -> Non
         cast(Any, SimpleNamespace(settings=settings)), cast(Any, lambda: None)
     )
 
-    label = cast(Any, box.redfor_buysell_cheat.itemAt(0).widget())
+    label = cast(Any, box.redfor_buysell_cheat.itemAt(0).widget())  # type: ignore
 
     assert label.text() == "Enable OPFOR Buy/Sell/Transfer Cheat"
 
