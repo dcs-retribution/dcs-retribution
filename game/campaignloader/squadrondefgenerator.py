@@ -4,7 +4,10 @@ import itertools
 import random
 from typing import Optional, TYPE_CHECKING
 
+from dcs.country import Country
+
 from game.ato.flighttype import FlightType
+from game.dcs.countries import CJTF_PREFIX
 from game.dcs.aircrafttype import AircraftType
 from game.squadrons.operatingbases import OperatingBases
 from game.squadrons.squadrondef import SquadronDef
@@ -21,7 +24,10 @@ class SquadronDefGenerator:
         self.used_nicknames: set[str] = set()
 
     def generate_for_task(
-        self, task: FlightType, control_point: ControlPoint
+        self,
+        task: FlightType,
+        control_point: ControlPoint,
+        country: Optional[Country] = None,
     ) -> Optional[SquadronDef]:
         settings = control_point.coalition.game.settings
         squadron_random_chance = settings.squadron_random_chance
@@ -39,13 +45,25 @@ class SquadronDefGenerator:
 
         if aircraft_choice is None:
             return None
-        return self.generate_for_aircraft(aircraft_choice)
+        return self.generate_for_aircraft(aircraft_choice, country)
 
-    def generate_for_aircraft(self, aircraft: AircraftType) -> SquadronDef:
+    def default_country(self) -> Country:
+        """The faction's first squadron nation while it is still a CJTF faction.
+
+        Game.sanitize_sides can move a CJTF faction onto a real nation when both
+        sides share a country; its squadrons then belong to that nation.
+        """
+        if self.faction.country.name.startswith(CJTF_PREFIX):
+            return next(iter(self.faction.squadron_countries), self.faction.country)
+        return self.faction.country
+
+    def generate_for_aircraft(
+        self, aircraft: AircraftType, country: Optional[Country] = None
+    ) -> SquadronDef:
         return SquadronDef(
             name=f"Squadron {next(self.count):03}",
             nickname=self.random_nickname(),
-            country=self.faction.country,
+            country=country if country is not None else self.default_country(),
             role="Flying Squadron",
             aircraft=aircraft,
             livery=None,
