@@ -133,6 +133,7 @@ class Beacons:
         beacons_filename_mapper = {
             "sinaimap": "sinai",
             "germanycw": "germanycoldwar",
+            "marianaislandswwii": "marianaswwii",
         }
         filename = theater.terrain.name.lower()
         filename = beacons_filename_mapper.get(filename, filename)

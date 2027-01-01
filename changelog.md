@@ -1,6 +1,7 @@
 # Retribution v1.7.0
 
 ## Features/Improvements
+* **[Campaign Design]** Added support for Marianas WWII terrain
 
 ## Fixes
 
