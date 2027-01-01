@@ -815,6 +815,7 @@ def test_advance_turn_expires_to_mia() -> None:
     game = _make_game()
     downed = _make_downed(game, Player.BLUE, was_player=True)
     downed.turns_remaining = 1
+    game.turn = downed.turn_downed + 2
     coalition = downed.squadron.coalition
     CsarService(game).advance_turn_for(coalition)
     assert downed.pilot.missing_in_action
@@ -827,9 +828,39 @@ def test_advance_turn_decrements_without_expiry() -> None:
     game = _make_game()
     downed = _make_downed(game, Player.BLUE, was_player=True)
     downed.turns_remaining = 3
+    game.turn = downed.turn_downed + 2
     CsarService(game).advance_turn_for(downed.squadron.coalition)
     assert downed.turns_remaining == 2
     assert downed.pilot.downed
+
+
+@pytest.mark.parametrize("survival_turns", [1, 2, 3])
+def test_every_survival_turn_is_a_chance_of_rescue(survival_turns: int) -> None:
+    """Ends turns as the game does, which first moves the turn counter on."""
+    from game.coalition import Coalition
+    from game.game import Game
+    from game.theater.player import Player
+
+    game = _make_game(csar_survival_turns=survival_turns)
+    game.pilots_captured_this_turn = []
+    downed = _make_downed(game, Player.BLUE, was_player=False)
+    coalition = downed.squadron.coalition
+    coalition.game = game
+    game.blue.end_turn.side_effect = lambda events: Coalition.end_turn(
+        coalition, events
+    )
+
+    chances = 0
+    with patch("game.coalition.Income"):
+        # The turn they were shot down in ends before a rescue can be planned.
+        Game.finish_turn(game, MagicMock())
+        while downed.pilot.downed:
+            assert downed.turns_remaining == survival_turns - chances
+            chances += 1
+            Game.finish_turn(game, MagicMock())
+
+    assert chances == survival_turns
+    assert downed.pilot.missing_in_action
 
 
 # ---------------------------------------------------------------------------

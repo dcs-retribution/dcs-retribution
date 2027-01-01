@@ -406,8 +406,13 @@ class CsarService:
         under a waiting pilot: a carrier sails closer, a base changes hands, a
         neutral base is taken by one side or the other.
 
-        Called at coalition turn end, after the turn's captures are committed.
-        Iterates a copy since resolving a pilot mutates the underlying list.
+        The countdown starts the turn after they came down. The turn that downed them
+        ends straight after its results are processed, before anybody could have
+        planned a rescue.
+
+        Called at coalition turn end, after the turn's captures are committed and
+        the turn counter has moved on. Iterates a copy since resolving a pilot
+        mutates the underlying list.
         """
         for downed in list(coalition.downed_pilots):
             resolved = self._fate_within_radius(downed.position, downed.player)
@@ -423,6 +428,10 @@ class CsarService:
                     str(downed.squadron),
                 )
                 self._remove(downed)
+                continue
+
+            if downed.turn_downed >= self.game.turn - 1:
+                # Came down in the turn that is ending.
                 continue
 
             downed.turns_remaining -= 1
