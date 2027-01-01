@@ -126,11 +126,11 @@ PARAMETERS = TransverseMercator(
 `scripts/dcs_session.py` is the normal way (SKILL.md Phase 2):
 
 - `setup <key> [--only airports|coords] [--standlist FILE]` checks everything before it
-  changes anything. It refuses if DCS is running, a session is already open, the key
-  isn't registered, `me_map_window.lua` already has a dump hook, or
-  `MissionScripting.lua` is empty. Then it writes the backups and a `session.json` to
+  changes anything. It refuses if DCS is running, a session is already open, a backup
+  from an earlier session is still in the backup folder, the key isn't registered,
+  `me_map_window.lua` already has a dump hook, or `MissionScripting.lua` is empty. Then it writes the backups and a `session.json` to
   `~/dcs-terrain-export-backup` (`--backup-dir`) and makes the changes. If it fails
-  halfway, it undoes them.
+  halfway, it puts every file back from its backup.
   - The dump hook writes only while the terrain being exported is loaded (it checks
     `terrainDATA.getTerrainDATA('id')` against the pydcs `Terrain.name`), so placing
     an aircraft on another map can't overwrite the standlist. The standlist defaults
@@ -139,9 +139,12 @@ PARAMETERS = TransverseMercator(
     Retribution players usually have it. Otherwise it's swapped for pydcs's copy.
   - The export mission comes from pydcs's own `create_mission()`.
 - `restore` puts the backups back, checks each byte for byte, and deletes them only
-  once every file is back, so a failed restore can be rerun. A file that is neither the
-  original nor what setup wrote (a DCS update or repair during the session) is left
-  as it is, and its backup is kept. It then reports whether each export was written
+  once every file is back, so a failed restore can be rerun. A file that still carries
+  setup's change (the dump hook, or io/lfs still allowed in a swapped
+  `MissionScripting.lua`) is always restored, even if it was edited during the session.
+  A file that doesn't (a DCS update or repair during the session) is left as it is, and
+  its backup is renamed `<name>.kept-<time>`, which `terrain_status.py` warns about
+  until someone deletes it. It then reports whether each export was written
   after `setup`. STALE means an old file from an earlier run; MISSING means the DCS
   step didn't happen, or it ran on the wrong terrain.
 - `status` shows an open session. `terrain_status.py` also warns about one.

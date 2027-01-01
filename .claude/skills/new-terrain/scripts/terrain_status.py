@@ -494,6 +494,13 @@ def check_dcs_hooks(rep: Report, dcs_dir: Path, pydcs: Path) -> None:
             f"dcs_session.py has an open session ({DEFAULT_BACKUP_DIR}): once DCS "
             "is closed, run dcs_session.py restore"
         )
+    kept = sorted(DEFAULT_BACKUP_DIR.glob("*.kept-*"))
+    if kept:
+        rep.warn_(
+            f"pre-session copies kept by dcs_session.py restore (DCS changed the file "
+            f"during the session): {', '.join(k.name for k in kept)} in "
+            f"{DEFAULT_BACKUP_DIR}. Check whether you need them, then delete them."
+        )
     me = dcs_dir / "MissionEditor" / "modules" / "me_mission.lua"
     if me.is_file():
         if "pydcs_export" in read_text(me):

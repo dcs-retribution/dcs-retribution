@@ -216,6 +216,12 @@ def setup(args: argparse.Namespace, backup_dir: Path) -> int:
         "files": [],
         "outputs": {},
     }
+    for f, _ in changes:
+        if (backup_dir / f.name).exists():
+            sys.exit(
+                f"{backup_dir / f.name} exists, left by an earlier session. Check "
+                "whether it's a copy you still need, move it away, then run setup again."
+            )
     for f, new_bytes in changes:
         backup = backup_dir / f.name
         shutil.copy2(f, backup)
@@ -254,7 +260,7 @@ def setup(args: argparse.Namespace, backup_dir: Path) -> int:
             print(f"created {session['mission']}")
     except BaseException:
         print("setup failed; undoing its changes", file=sys.stderr)
-        restore_files(backup_dir, session)
+        restore_files(backup_dir, session, rollback=True)
         raise
     print(f"backups and session: {backup_dir}")
 
@@ -289,8 +295,24 @@ def setup(args: argparse.Namespace, backup_dir: Path) -> int:
     return 0
 
 
-def restore_files(backup_dir: Path, session: dict[str, Any]) -> bool:
-    """Put every file back. Deletes nothing unless all of them are done."""
+def still_ours(target: Path) -> bool:
+    """Does the file still carry setup's change, whatever else was edited?"""
+    if not target.is_file():
+        return True
+    if target.name == "me_map_window.lua":
+        return "dumpairportdata" in target.read_text(encoding="utf-8", errors="replace")
+    # MissionScripting.lua is only swapped when it sanitized io/lfs, so a file that
+    # still allows them is ours. A DCS update or repair sanitizes it again.
+    return not sanitized_modules(target) & {"io", "lfs"}
+
+
+def restore_files(
+    backup_dir: Path, session: dict[str, Any], rollback: bool = False
+) -> bool:
+    """Put every file back. Deletes nothing unless all of them are done.
+
+    rollback: called by a failed setup, so any difference is setup's doing.
+    """
     done = True
     kept: list[Path] = []
     for f in session["files"]:
@@ -299,13 +321,22 @@ def restore_files(backup_dir: Path, session: dict[str, Any]) -> bool:
         if current == f["sha256"]:
             print(f"unchanged or already restored: {target}")
             continue
-        if current not in (f.get("patched_sha256"), None):
+        changed_by_dcs = (
+            not rollback
+            and current != f.get("patched_sha256")
+            and not still_ours(target)
+        )
+        if changed_by_dcs:
             # Neither the original nor our change: DCS updated or repaired it.
+            stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+            keep = backup.with_name(f"{backup.name}.kept-{stamp}")
+            if backup.is_file():
+                backup.rename(keep)
             print(
                 f"WARNING: {target} changed since setup (DCS update or repair?); left "
-                f"as it is. The pre-session copy stays at {backup}."
+                f"as it is. The pre-session copy is kept at {keep}."
             )
-            kept.append(backup)
+            kept.append(keep)
             continue
         if not backup.is_file():
             print(f"ERROR: backup {backup} is missing; {target} not restored")
