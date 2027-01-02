@@ -13,10 +13,6 @@ from game.profiling import logged_duration
 from pydcs_extensions import (
     ELM2084_MMR_AD_RT,
     Iron_Dome_David_Sling_CP,
-    RBS_70,
-    RBS_90,
-    CH_BVS10,
-    Artillerisystem08_M982,
 )
 
 if TYPE_CHECKING:
@@ -43,6 +39,7 @@ class MigrationUnpickler(pickle.Unpickler):
             self._handle_ch_russian_assets,
             self._handle_ch_usa_assets,
             self._handle_ch_ukraine_assets,
+            self._handle_ch_swedish_assets,
             self._handle_high_digit_sams,
             self._handle_su30,
             self._handle_misc,
@@ -276,6 +273,37 @@ class MigrationUnpickler(pickle.Unpickler):
             return getattr(ukrainemilitaryassetspack, "CH_" + name, None)
         return None
 
+    def _handle_ch_swedish_assets(self, module: str, name: str) -> Any:
+        """Swedish pack update: the mod renamed every ground-unit class with a
+        CH_ prefix (Grkpbv90 -> CH_Grkpbv90, RBS_70 -> CH_RBS_70,
+        LvS_103_* -> CH_LvS_103_*, ...), on top of the older BV410 /
+        Artillerisystem08 renames and the dropped Strv 121."""
+        if module != "pydcs_extensions.swedishmilitaryassetspack.swedishmilitaryassetspack":
+            return None
+        from pydcs_extensions.swedishmilitaryassetspack import (
+            swedishmilitaryassetspack,
+        )
+
+        # Renames from before the CH_ prefix: the BvS 10 ATV replaced the old
+        # BV410 classes, and the bare Artillerisystem08 class became the M982.
+        legacy = {
+            "BV410_RBS90": "CH_RBS_90",
+            "BV410_RBS70": "CH_RBS_70",
+            "BV410": "CH_BVS10",
+            "Artillerisystem08": "CH_Artillerisystem08_M982",
+            # Strv 121 was dropped from the pack altogether (no CH_Strv121
+            # exists), so point saves at the closest stock MBT class.
+            "Strv121": "leopard-2A4",
+        }
+        if name in legacy:
+            return getattr(swedishmilitaryassetspack, legacy[name])
+        # The pack update renamed every other class to "CH_" + its old name.
+        if not name.startswith("CH_"):
+            renamed = getattr(swedishmilitaryassetspack, "CH_" + name, None)
+            if renamed is not None:
+                return renamed
+        return None
+
     def _handle_high_digit_sams(self, module: str, name: str) -> Any:
         """Handle migrations for the High Digit SAMs pack"""
         if module != "pydcs_extensions.highdigitsams.highdigitsams":
@@ -332,16 +360,6 @@ class MigrationUnpickler(pickle.Unpickler):
                 return ELM2084_MMR_AD_RT
             elif name == "IRON_DOME_CP":
                 return Iron_Dome_David_Sling_CP
-        
-        if module == "pydcs_extensions.swedishmilitaryassetspack.swedishmilitaryassetspack":
-            if name == "BV410_RBS90":
-                return RBS_90
-            elif name == "BV410":
-                return CH_BVS10
-            elif name == "Artillerisystem08":
-                return Artillerisystem08_M982
-            elif name == "BV410_RBS70":
-                return RBS_70
         
         if name == "Superbug_AITanker":
             return pydcs_extensions.fa18efg.FA_18ET

@@ -26,7 +26,7 @@ PRESETS = sorted(Path("resources/groups").glob("*.yaml"))
 # Known gaps, left as they are for now. Anything else must place every unit.
 KNOWN_UNPLACED = {
     # The RBS-90 launcher is not in the layout the preset uses.
-    "RBS-90.yaml": {"RBS-90"},
+    "RBS-90.yaml": {"CH_RBS-90"},
     # 8_Launcher_Circle.miz has no Engagement Station or Generator group, so the
     # layout loader drops those two (optional) slots.
     "SAMPT.yaml": {"SAMPT_ME", "SAMPT_MGE"},
