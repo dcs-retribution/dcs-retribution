@@ -1,3 +1,10 @@
+# Retribution v1.7.0
+
+## Features/Improvements
+
+## Fixes
+
+
 # Retribution v1.6.0
 
 ## Features/Improvements
@@ -42,6 +49,8 @@
 * **[Campaign]** New campaign: Germany - Northern Shield 1988 (Cold War Germany map), by RetLab, built on Starfire's Crossing the Rubicon, SAM sites from Carsten's Cold War Germany Framework and S3ntry's Germany CW Template, drawn as FIXED sites
 
 ## Fixes
+* **[Misc]** Saving a campaign always failed with "cannot pickle 'itertools.count' object" after the move to Python 3.14. Campaigns saved by earlier versions load and save again normally.
+* **[UI]** Hovering the map, for example over SAM threat rings, could leave white blocks over map tiles and the layer panel. The map is now shown through OpenGL instead of Direct3D 11, as in v1.5.0.
 * **[Data]** The F-14A-95-GR, F-14A-135-GR, F-14A-135-GR (Early), F-14B and F-14B(U) now default to 30 flares / 30 chaff instead of 60 flares and no chaff.
 * **[UI]** The CurrentHill B-21 showed no icon or banner after its unit ID changed to `CH_B-21`; the images are renamed to match.
 * **[Logistics]** Helicopter airlifts check their range to the actual drop-off point instead of the pickup point, and an airlift split keeps the split units where the transfer currently is.
