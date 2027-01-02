@@ -3,9 +3,9 @@
 ## Features/Improvements
 
 ## Fixes
+* **[UI]** The waypoint tab's "Apply to all" altitude button skipped the SEAD target-area waypoint and the escort target waypoint, leaving them at the old altitude; it now moves them with the rest of the route.
 * **[Modding]** Fix loading saves that use the Swedish Military Assets Pack: the v1.5.0 update renamed the pack's unit classes with a CH_ prefix, and the Strv 121 the pack dropped migrates to the leopard-2A4.
 * **[Modding]** Fix the Pretense mission generator failing to import since the Swedish pack update.
-
 
 # Retribution v1.6.0
 
