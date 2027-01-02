@@ -83,7 +83,11 @@ class LayoutLoader:
             # Load from pickle if existing
             with file.open("rb") as f:
                 try:
-                    dump = pickle.load(f)
+                    # The dump embeds pickled unit classes, so old dumps can
+                    # reference classes that no longer exist (mod renames, e.g.
+                    # the Swedish pack's CH_ prefix). Resolve them through the
+                    # migration unpickler, like the save files.
+                    dump = persistency.MigrationUnpickler(f).load()
                     if isinstance(dump, tuple) and len(dump) == 3:
                         version, dump_signature, self._layouts = dump
                     else:

@@ -276,8 +276,8 @@ class MigrationUnpickler(pickle.Unpickler):
     def _handle_ch_swedish_assets(self, module: str, name: str) -> Any:
         """Swedish pack update: the mod renamed every ground-unit class with a
         CH_ prefix (Grkpbv90 -> CH_Grkpbv90, RBS_70 -> CH_RBS_70,
-        LvS_103_* -> CH_LvS-103_*, ...), on top of the older BV410 /
-        Artillerisystem08 renames."""
+        LvS_103_* -> CH_LvS_103_*, ...), on top of the older BV410 /
+        Artillerisystem08 renames and the dropped Strv 121."""
         if module != "pydcs_extensions.swedishmilitaryassetspack.swedishmilitaryassetspack":
             return None
         from pydcs_extensions.swedishmilitaryassetspack import (
@@ -291,6 +291,9 @@ class MigrationUnpickler(pickle.Unpickler):
             "BV410_RBS70": "CH_RBS_70",
             "BV410": "CH_BVS10",
             "Artillerisystem08": "CH_Artillerisystem08_M982",
+            # Strv 121 was dropped from the pack altogether (no CH_Strv121
+            # exists), so point saves at the closest stock MBT class.
+            "Strv121": "leopard-2A4",
         }
         if name in legacy:
             return getattr(swedishmilitaryassetspack, legacy[name])

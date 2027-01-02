@@ -3,6 +3,8 @@
 ## Features/Improvements
 
 ## Fixes
+* **[Modding]** Fix loading saves that use the Swedish Military Assets Pack: the v1.5.0 update renamed the pack's unit classes with a CH_ prefix, and the Strv 121 the pack dropped migrates to the leopard-2A4.
+* **[Modding]** Fix the Pretense mission generator failing to import since the Swedish pack update.
 
 
 # Retribution v1.6.0

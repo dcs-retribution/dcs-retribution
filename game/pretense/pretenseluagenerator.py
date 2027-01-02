@@ -32,7 +32,8 @@ from pydcs_extensions import (
     Vap_m35_truck,
     Vap_mule,
     Vap_vc_zis,
-    RBS_70,
+    CH_RBS_70,
+    CH_RBS_90,
 )
 
 if TYPE_CHECKING:
@@ -136,6 +137,7 @@ class PretenseLuaGenerator(LuaGenerator):
             "chaparral",
             "hq7",
             "rbs70",
+            "rbs90",
             "irondome",
             "davidsling",
         ]:
@@ -240,8 +242,10 @@ class PretenseLuaGenerator(LuaGenerator):
                         sam_presets["chaparral"].enabled = True
                     if ground_unit.unit_type.dcs_unit_type == AirDefence.HQ_7_STR_SP:
                         sam_presets["hq7"].enabled = True
-                    if ground_unit.unit_type.dcs_unit_type == RBS_70:
+                    if ground_unit.unit_type.dcs_unit_type == CH_RBS_70:
                         sam_presets["rbs70"].enabled = True
+                    if ground_unit.unit_type.dcs_unit_type == CH_RBS_90:
+                        sam_presets["rbs90"].enabled = True
                     if ground_unit.unit_type.dcs_unit_type == IRON_DOME_LN:
                         sam_presets["irondome"].enabled = True
                     if ground_unit.unit_type.dcs_unit_type == DAVID_SLING_LN:
@@ -1392,8 +1396,8 @@ class PretenseLuaGenerator(LuaGenerator):
             'TemplateDB.templates["rbs70-' + side_str + '"] = {\n'
         )
         lua_string_ground_groups += "    units = {\n"
-        lua_string_ground_groups += '                "RBS-70",\n'
-        lua_string_ground_groups += '                "RBS-70",\n'
+        lua_string_ground_groups += '                "CH_RBS-70",\n'
+        lua_string_ground_groups += '                "CH_RBS-70",\n'
         lua_string_ground_groups += f'                "{self.get_ground_unit(coalition, side, [UnitClass.AAA, UnitClass.SHORAD, UnitClass.MANPAD])}",\n'
         lua_string_ground_groups += f'                "{self.get_ground_unit(coalition, side, [UnitClass.LOGISTICS])}",\n'
         lua_string_ground_groups += f'                "{self.get_ground_unit(coalition, side, [UnitClass.LOGISTICS])}",\n'
@@ -1402,10 +1406,37 @@ class PretenseLuaGenerator(LuaGenerator):
         lua_string_ground_groups += f'                "{self.get_ground_unit(coalition, side, [UnitClass.LOGISTICS])}",\n'
         lua_string_ground_groups += f'                "{self.get_ground_unit(coalition, side, [UnitClass.SHORAD, UnitClass.AAA, UnitClass.MANPAD])}",\n'
         lua_string_ground_groups += f'                "{self.get_ground_unit(coalition, side, [UnitClass.SHORAD, UnitClass.AAA, UnitClass.MANPAD])}",\n'
-        lua_string_ground_groups += '                "RBS-70",\n'
-        lua_string_ground_groups += '                "RBS-70",\n'
-        lua_string_ground_groups += '                "RBS-70",\n'
-        lua_string_ground_groups += '                "RBS-70",\n'
+        lua_string_ground_groups += '                "CH_RBS-70",\n'
+        lua_string_ground_groups += '                "CH_RBS-70",\n'
+        lua_string_ground_groups += '                "CH_RBS-70",\n'
+        lua_string_ground_groups += '                "CH_RBS-70",\n'
+        lua_string_ground_groups += '                "UndE23",\n'
+        lua_string_ground_groups += '                "UndE23",\n'
+        lua_string_ground_groups += '                "UndE23"\n'
+        lua_string_ground_groups += "            },\n"
+        lua_string_ground_groups += "            maxDist = 300,\n"
+        lua_string_ground_groups += f'            skill = "{skill_str}",\n'
+        lua_string_ground_groups += "            dataCategory = TemplateDB.type.group\n"
+        lua_string_ground_groups += "}\n"
+
+        lua_string_ground_groups += (
+            'TemplateDB.templates["rbs90-' + side_str + '"] = {\n'
+        )
+        lua_string_ground_groups += "    units = {\n"
+        lua_string_ground_groups += '                "CH_RBS-90",\n'
+        lua_string_ground_groups += '                "CH_RBS-90",\n'
+        lua_string_ground_groups += f'                "{self.get_ground_unit(coalition, side, [UnitClass.AAA, UnitClass.SHORAD, UnitClass.MANPAD])}",\n'
+        lua_string_ground_groups += f'                "{self.get_ground_unit(coalition, side, [UnitClass.LOGISTICS])}",\n'
+        lua_string_ground_groups += f'                "{self.get_ground_unit(coalition, side, [UnitClass.LOGISTICS])}",\n'
+        lua_string_ground_groups += f'                "{self.get_ground_unit(coalition, side, [UnitClass.LOGISTICS])}",\n'
+        lua_string_ground_groups += f'                "{self.get_ground_unit(coalition, side, [UnitClass.LOGISTICS])}",\n'
+        lua_string_ground_groups += f'                "{self.get_ground_unit(coalition, side, [UnitClass.LOGISTICS])}",\n'
+        lua_string_ground_groups += f'                "{self.get_ground_unit(coalition, side, [UnitClass.SHORAD, UnitClass.AAA, UnitClass.MANPAD])}",\n'
+        lua_string_ground_groups += f'                "{self.get_ground_unit(coalition, side, [UnitClass.SHORAD, UnitClass.AAA, UnitClass.MANPAD])}",\n'
+        lua_string_ground_groups += '                "CH_RBS-90",\n'
+        lua_string_ground_groups += '                "CH_RBS-90",\n'
+        lua_string_ground_groups += '                "CH_RBS-90",\n'
+        lua_string_ground_groups += '                "CH_RBS-90",\n'
         lua_string_ground_groups += '                "UndE23",\n'
         lua_string_ground_groups += '                "UndE23",\n'
         lua_string_ground_groups += '                "UndE23"\n'
