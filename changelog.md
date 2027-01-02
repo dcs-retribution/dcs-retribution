@@ -48,6 +48,7 @@
 * **[Campaign]** New campaign: Germany - Fulda Gap 1985 (Cold War Germany map), by RetLab, built on Starfire's Crossing the Rubicon, SAM sites from Carsten's Cold War Germany Framework and S3ntry's Germany CW Template, drawn as FIXED sites
 * **[Campaign]** New campaign: Afghanistan - Red Bear 1985, by RetLab, with scenery targets from Starfire's Graveyard of Empires and Clash of the Titans
 * **[Campaign]** New campaign: Germany - Northern Shield 1988 (Cold War Germany map), by RetLab, built on Starfire's Crossing the Rubicon, SAM sites from Carsten's Cold War Germany Framework and S3ntry's Germany CW Template, drawn as FIXED sites
+* **[Campaigns]** Supply roads in Northern Shield 1988, Fulda Gap 1985, Red Bear 1985 and Anatolian Reach follow DCS's own roads, read with code from Magman102's RetroCampaign. Fulda Gap loses its Frankfurt-Fritzlar road, and some front lines start in a different place.
 
 ## Fixes
 * **[Misc]** Saving a campaign always failed with "cannot pickle 'itertools.count' object" after the move to Python 3.14. Campaigns saved by earlier versions load and save again normally.
