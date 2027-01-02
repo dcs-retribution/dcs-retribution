@@ -9,16 +9,20 @@
             "mnemonic": "mist"
         },
         {
+            "file": "Moose.lua",
+            "mnemonic": "moose"
+        },
+        {
+            "file": "retribution_utils.lua",
+            "mnemonic": "retribution_utils"
+        },
+        {
             "file": "json.lua",
             "mnemonic": "json"
         },
         {
             "file": "dcs_retribution.lua",
             "mnemonic": "retribution"
-        },
-        {
-            "file": "moose.lua",
-            "mnemonic": "moose"
         },
         {
             "file": "water_relocate.lua",
